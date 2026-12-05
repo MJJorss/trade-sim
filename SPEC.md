@@ -1,8 +1,27 @@
-# Trade Sim — Specification v1.1
+# Trade Sim — Specification v1.2
 
-Owner: MJ · Status: v1 approved design + terminal-realism revision (needs MJ's OK) · Date: 5 Dec 2026
-Replaces: spec v1 (5 Dec 2026)
-Visual target: [`design/terminal_mockup.html`](design/terminal_mockup.html) (synthetic data, open in any browser)
+Owner: MJ · Status: v1.2 Market mode approved by MJ (5 Dec 2026) · Date: 5 Dec 2026
+Replaces: spec v1.1 where section 00 says so; everything else in v1.1 still applies
+Visual target: the Market-mode mockup, kept on MJ's laptop and not in this repo because it shows v3's rules. The v1.1 single-stock mockup stays in `design/` for its order ticket and chart details.
+
+## 00. v1.2 — Market mode (MJ's decisions, 5 Dec 2026)
+
+The game becomes a simulation of trading with MJ's own system, v3: **one game = 120 real trading days of the whole market**, replayed day by day.
+
+| | v1.1 | v1.2 |
+|---|---|---|
+| Game unit | One stock, 250 lead-in + 120 play bars | **Market window**: 250 days of history, then 120 play days; 100 games, start dates spread over mid-2013 to 2026 |
+| What you trade | The one stock | **v3's own list for each day**, shown on the right as cards with mini charts, v3 rank, RS tier and stop distance; tap to open, Buy for a ticket pre-filled with v3's size and stop. Several positions at once (v3's slot and sector limits) |
+| Market context | Nifty regime, breadth | **Midcap index strip with its 21-day average**; days below it shaded red. Two gate pills: *Hold gate* and *New buys*. When the hold gate is closed the gate bar turns red and says v3 sells everything at that close |
+| Entry | Market / Limit / SL-M on the next bar | **Buy at close** (where v3 buys) plus the v1.1 order types for later days |
+| Rule breaks | v1.1 list | Buying with a gate closed, holding through a gate close, size or stop beyond v3's, slots / sector cap, missed Phase 2 exit (the v1.1 list is replaced) |
+| Chart | 1D / 1W | + **zoom in / out** (buttons, wheel, pinch), drag to pan, Fit |
+| Help | none | **How to play** screen, also shown on first launch |
+| End of game | Reveal | Report card against **v3's own book on the same days**, then the reveal (real dates and names) |
+| Data privacy | Anonymised JSON | Anonymised **and encrypted**: every game file is AES-256-GCM, key from MJ's passphrase (PBKDF2-SHA256). The public repo holds only the app and sealed files. The rules card is encrypted too |
+| Builder | `build_episodes.py` | `build/build_games.py`, fed by files MJ makes privately on the laptop (v3's daily list, gates and own book). The repo holds no v3 parameters |
+
+Retired: the 2,000 single-stock episodes (never published). Sections 4–6 below describe v1.1 and are superseded where this table differs; anonymisation (random base price, ₹0.05 ticks, no dates, rebased index, volume only as a multiple of its average) is unchanged.
 
 ## 0. What changed from v1, and why
 
