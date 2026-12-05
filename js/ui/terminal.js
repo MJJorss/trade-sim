@@ -10,6 +10,7 @@ import { px, inr, pct, num, cls, esc, signed } from '../fmt.js';
 import { listCounts, WEEK } from '../sectors.js';
 
 const SEC_TOP = 5;
+const promptKey = x => (x.k === 'gate' ? 'gate' : x.t);
 
 export class Terminal {
   constructor(app, game) {
@@ -83,9 +84,17 @@ export class Terminal {
       const b = e.target.closest('button');
       if (!b) return;
       if (b.dataset.sellall != null) return this.sellAllAtClose();
+      if (b.dataset.p2all != null) return this.sellAtClose(this.book.prompts().filter(x => x.k === 'p2').map(x => x.t));
       if (b.dataset.p2) return this.placeOrder({ t: b.dataset.p2, side: 'sell', type: 'close', qty: this.book.s.pos[b.dataset.p2].qty });
-      if (b.dataset.show) this.select(b.dataset.show);
+      if (b.dataset.show) return this.select(b.dataset.show);
+      if (b.dataset.plist != null) { this.pOpen = !this.pOpen; return this.drawPrompts(); }
+      if (b.dataset.hide != null) {
+        const keys = b.dataset.hide ? b.dataset.hide.split(',') : this.book.prompts().map(promptKey);
+        for (const k of keys) this.hidden().add(k);
+        return this.drawPrompts();
+      }
     };
+    $('#tPHid').onclick = () => { this.hidden().clear(); this.pOpen = false; this.drawPrompts(); };
     $('#tSec').onclick = () => this.sectorTable();
     $('#tMenu').onclick = () => $('#tMenuBox').classList.toggle('open');
     $('#tMenuBox').onclick = e => {
@@ -148,11 +157,24 @@ export class Terminal {
     this.after();
   }
 
-  sellAllAtClose() {
+  sellAllAtClose() { this.sellAtClose(this.book.positions().map(p => p.t)); }
+
+  sellAtClose(ts) {
     const ev = [];
-    for (const p of this.book.positions()) ev.push(...this.book.place({ t: p.t, side: 'sell', type: 'close', qty: p.qty }).ev);
+    for (const t of ts) {
+      const p = this.book.s.pos[t];
+      if (p) ev.push(...this.book.place({ t, side: 'sell', type: 'close', qty: p.qty }).ev);
+    }
     this.toast(ev);
     this.after();
+  }
+
+  // Exit prompts closed with × stay closed for the rest of that day only; the Exits button in the
+  // chart bar brings them back. Closing one changes nothing in the rules: an exit not taken is still
+  // logged as a break.
+  hidden() {
+    if (this.pHide?.i !== this.book.i) { this.pHide = { i: this.book.i, keys: new Set() }; this.pOpen = false; }
+    return this.pHide.keys;
   }
 
   changeStop(t, price) {
@@ -340,13 +362,35 @@ export class Terminal {
 
   drawPrompts() {
     const bk = this.book, box = this.$('#tPrompts');
-    if (bk.s.done) { box.innerHTML = ''; return; }
-    const pr = bk.prompts(), ema = this.g.rules.phase2_ema;
-    box.innerHTML = pr.map(x => x.k === 'gate'
-      ? `<div class="prompt red"><span><b>Gate closed:</b> v3 sells all ${bk.positions().length} position${bk.positions().length > 1 ? 's' : ''} at this close.</span>
-          <button class="primary sellall" data-sellall>Sell all at close</button></div>`
-      : `<div class="prompt amber"><span><b>${esc(x.t)}</b> in Phase 2 closed below its ${ema}-day EMA: v3 sells it at this close.</span>
-          <button class="btn" data-show="${esc(x.t)}">Chart</button><button class="primary sellall" data-p2="${esc(x.t)}">Sell at close</button></div>`).join('');
+    if (bk.s.done) { box.innerHTML = ''; this.$('#tPHid').hidden = true; return; }
+    const all = bk.prompts(), ema = this.g.rules.phase2_ema, hid = this.hidden();
+    const pr = all.filter(x => !hid.has(promptKey(x)));
+    const nHid = all.length - pr.length;
+    const hb = this.$('#tPHid');
+    hb.hidden = !nHid;
+    hb.textContent = `⚑ Exits (${nHid})`;
+    const x_ = keys => `<button class="x" data-hide="${esc(keys)}" title="Close for today (the Exits button brings it back)">×</button>`;
+    const rows = [];
+    const gate = pr.find(x => x.k === 'gate');
+    if (gate) {
+      const n = bk.positions().length;
+      rows.push(`<div class="prompt red"><span><b>Gate closed:</b> v3 sells all ${n} position${n > 1 ? 's' : ''} at this close.</span>
+        <button class="primary sellall" data-sellall>Sell all at close</button>${x_('gate')}</div>`);
+    }
+    const p2 = pr.filter(x => x.k === 'p2');
+    const one = x => `<div class="prompt amber"><span><b>${esc(x.t)}</b> in Phase 2 closed below its ${ema}-day EMA: v3 sells it at this close.</span>
+        <button class="btn" data-show="${esc(x.t)}">Chart</button><button class="primary sellall" data-p2="${esc(x.t)}">Sell at close</button>${x_(promptKey(x))}</div>`;
+    if (p2.length === 1) rows.push(one(p2[0]));
+    else if (p2.length > 1) {
+      // several exits on one day: one summary row, the list only on request
+      const keys = p2.map(promptKey).join(',');
+      rows.push(`<div class="prompt amber sum"><span><b>${p2.length} positions</b> in Phase 2 closed below their ${ema}-day EMA: v3 sells them at this close.
+          ${this.pOpen ? '' : `<span class="mute">${p2.map(x => esc(x.t)).join(', ')}</span>`}</span>
+        <button class="btn" data-plist>${this.pOpen ? 'Hide list ▴' : 'List ▾'}</button>
+        <button class="primary sellall" data-p2all>Sell all ${p2.length} at close</button>${x_(keys)}</div>`);
+      if (this.pOpen) rows.push(`<div class="plist">${p2.map(one).join('')}</div>`);
+    }
+    box.innerHTML = rows.join('');
   }
 
   drawQuote(st, i) {
@@ -414,6 +458,7 @@ const TEMPLATE = `
       <span class="seg"><button id="zIn" title="Zoom in (+)">+</button><button id="zOut" title="Zoom out (−)">−</button><button id="zFit" title="Show all (F)">Fit</button></span>
       <span class="seg" id="paneBox"><button data-pane="vol" title="Show or hide the relative-volume pane">Vol</button><button data-pane="idx" title="Show or hide the Midcap pane">Midcap</button></span>
       <span class="mute small hint">drag to scroll · wheel or pinch to zoom · drag the red stop line to move it · red shading = Midcap below its 21-day average</span>
+      <button class="pbtn" id="tPHid" hidden title="Show the exit prompts closed today"></button>
       <span class="qbtns" id="tQbtn"></span>
     </div>
     <div class="chartwrap"><div id="tChart"></div><div class="legend" id="tLegend"></div></div>

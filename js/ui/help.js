@@ -37,7 +37,9 @@ const HOW = [
   ['Stops and Phase 2',
    `Every buy needs a stop, which works like an SL-M sell order and fills at the stop or at a lower open.
     Once a stock has run far enough above your entry it enters <b>Phase 2</b> (see your rules below): the chart shows
-    its exit average, and the game prompts you on the day v3 would sell.`],
+    its exit average, and the game prompts you on the day v3 would sell. Several exits on one day fold into one row
+    (<b>List</b> shows each). <b>×</b> closes a prompt for that day; <b>⚑ Exits</b> in the chart bar brings it back. Closing a
+    prompt is not selling: an exit you skip is still logged as a rule break.`],
   ['Charges',
    `Delivery charges are itemised on every fill (STT, exchange, SEBI, stamp duty, GST, DP charge), as on a
     contract note. A flat 0.1% a side is available in Settings.`],
