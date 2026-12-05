@@ -4,6 +4,23 @@ import { px, lakh, signed, esc } from '../fmt.js';
 const TIER = { H: ['HIGH', 'hi'], L: ['LOW', 'lo'], N: ['—', ''], U: ['—', ''] };
 const MINI = 60;
 
+// rank moved over the week: ▲ up, ▼ down; `zero` shows a dash for no move
+export function move(chg, zero = false) {
+  if (chg == null) return '';
+  if (!chg) return zero ? '<span class="mute">–</span>' : '';
+  return chg > 0 ? ` <span class="up">▲${chg}</span>` : ` <span class="down">▼${-chg}</span>`;
+}
+
+// "Sector #3 of 27" chip for a stock on shown day i; names the group when the card's own label differs
+export function secChip(game, t, i, label) {
+  const s = game.sectorOf(t, i);
+  if (!s) return '';
+  const name = s.g === label ? 'Sector' : esc(s.g);
+  if (s.rank == null) return `<span class="schip" title="Too few traded stocks in this sector to rank">${name} unranked</span>`;
+  const band = s.rank <= 5 ? 'top' : s.rank > s.of - 5 ? 'bot' : '';
+  return `<span class="schip ${band}" title="Sector strength rank vs the Midcap, 1 = strongest">${name} #${s.rank}<span class="mute">/${s.of}</span>${move(s.chg)}</span>`;
+}
+
 export function renderCards(el, head, game, d, sel, book) {
   const i = game.abs(d);
   const list = game.list(d), more = game.more(d);
@@ -24,7 +41,7 @@ export function renderCards(el, head, game, d, sel, book) {
         : st.sector && st.sector !== 'UNKNOWN' && book.sectorCount(st.sector) >= p.sector_cap ? '<span class="ctag full">Sector full</span>' : '';
     return `<div class="card${x.t === sel ? ' sel' : ''}${held ? ' held' : ''}" data-t="${esc(x.t)}">
       <div class="r1"><span class="rank">#${x.r}</span><b>${esc(x.t)}</b>${tag}<span class="tier ${tc}">${tn}</span></div>
-      <div class="r2">${esc(st.sector)}${st.size ? ' · ' + esc(st.size) : ''}</div>
+      <div class="r2"><span>${esc(st.sector)}${st.size ? ' · ' + esc(st.size) : ''}</span>${secChip(game, x.t, i, st.sector)}</div>
       <canvas class="mini"></canvas>
       <div class="r3"><span>LTP <b>${px(c)}</b></span>
         <span title="RS20 ${signed(x.rs20, 1)} · RS60 ${signed(x.rs60, 1)}">RS ${signed(x.rs, 1)}</span>

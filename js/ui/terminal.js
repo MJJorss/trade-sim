@@ -1,12 +1,15 @@
 // The play screen: charts, v3's list, the gates, the order ticket, the tabs and v3's exit prompts.
 import { MainChart, LineStyle } from './chart.js';
-import { renderCards } from './cards.js';
+import { renderCards, move, secChip } from './cards.js';
 import { Ticket } from './ticket.js';
 import { renderTab, tabCounts } from './tabs.js';
 import { Book, newState } from '../engine.js';
 import { NOTES } from '../rules.js';
 import { store } from '../store.js';
 import { px, inr, pct, num, cls, esc, signed } from '../fmt.js';
+import { listCounts, WEEK } from '../sectors.js';
+
+const SEC_TOP = 5;
 
 export class Terminal {
   constructor(app, game) {
@@ -83,6 +86,7 @@ export class Terminal {
       if (b.dataset.p2) return this.placeOrder({ t: b.dataset.p2, side: 'sell', type: 'close', qty: this.book.s.pos[b.dataset.p2].qty });
       if (b.dataset.show) this.select(b.dataset.show);
     };
+    $('#tSec').onclick = () => this.sectorTable();
     $('#tMenu').onclick = () => $('#tMenuBox').classList.toggle('open');
     $('#tMenuBox').onclick = e => {
       const b = e.target.closest('[data-go]');
@@ -271,6 +275,7 @@ export class Terminal {
         ? `<b>New buys off:</b> the Super Indicator is not bullish. v3 keeps what it holds and buys nothing new.`
         : `Midcap above its 21-day average · new buys allowed.`;
     $('#gIdx').innerHTML = `Midcap ${num(gate.c, 1)} · 21-DMA ${num(gate.ma, 1)} <span class="${cls(gap)}">${pct(gap, 1)}</span>`;
+    this.drawSectorBar(i);
 
     this.drawPrompts();
     this.drawQuote(st, i);
@@ -300,6 +305,39 @@ export class Terminal {
     return { lines, fills: bk.s.fills.filter(f => f.t === t) };
   }
 
+  // Top sectors under the gate bar: rank, name and the week's move in rank.
+  drawSectorBar(i) {
+    const box = this.$('#tSec'), all = this.g.sectors(i);
+    if (!all.length) { box.innerHTML = ''; box.hidden = true; return; }
+    box.hidden = false;
+    const top = all.slice(0, SEC_TOP);
+    box.innerHTML = `<span class="lab">TOP SECTORS</span>` + top.map(r =>
+      `<span class="sec"><b>${r.rank}</b> ${esc(r.g)}${move(r.chg)}</span>`).join('') +
+      `<span class="sp"></span><button class="link" data-secall>All ${all.length} ▸</button>`;
+  }
+
+  sectorTable() {
+    const g = this.g, bk = this.book, i = bk.i, all = g.sectors(i);
+    const onList = listCounts(g, bk.d);
+    const held = new Map();
+    for (const p of bk.positions()) {
+      const x = g.byT.get(p.t)?.grp;
+      if (x) held.set(x, (held.get(x) || 0) + 1);
+    }
+    const selG = g.byT.get(this.sel)?.grp;
+    this.modal(`<h2>Sector strength <span class="mute small">${g.label(i)}</span></h2>
+      <p class="mute small">Median return of each sector's traded stocks over 20 and 60 days, minus the Midcap's return over the same days.
+        Ranked on the average of the two. Week = places moved since ${WEEK} sessions ago.</p>
+      <div class="sectab"><table class="grid-t">
+        <thead><tr><th>#</th><th>Sector</th><th>Week</th><th>20d vs Midcap</th><th>60d vs Midcap</th><th>Stocks</th><th>On list</th><th>Held</th></tr></thead>
+        <tbody>${all.map(r => `<tr class="${r.g === selG ? 'sel' : ''}">
+          <td>${r.rank}</td><td>${esc(r.g)}</td><td>${r.chg == null ? '<span class="mute">new</span>' : move(r.chg, true)}</td>
+          <td class="${cls(r.r20)}">${signed(r.r20, 1)}%</td><td class="${cls(r.r60)}">${signed(r.r60, 1)}%</td>
+          <td>${r.n}</td><td>${onList.get(r.g) || ''}</td><td>${held.get(r.g) || ''}</td></tr>`).join('')}</tbody>
+      </table></div>
+      <div class="actions"><button class="btn" data-close>Close</button></div>`);
+  }
+
   drawPrompts() {
     const bk = this.book, box = this.$('#tPrompts');
     if (bk.s.done) { box.innerHTML = ''; return; }
@@ -320,7 +358,7 @@ export class Terminal {
     const held = this.book.s.pos[st.t];
     const done = this.book.s.done;
     this.$('#tQuote').innerHTML = `
-      <span class="sym">${esc(st.t)}</span><span class="mute">${esc(st.sector)}${st.size ? ' · ' + esc(st.size) : ''}</span>
+      <span class="sym">${esc(st.t)}</span><span class="mute">${esc(st.sector)}${st.size ? ' · ' + esc(st.size) : ''}</span>${secChip(this.g, st.t, i, st.sector)}
       <span class="ltp">${px(c)}</span><span class="${cls(c - prev)}">${signed(c - prev)} (${pct((c / prev - 1) * 100)})</span>
       ${has ? '' : '<span class="warn">no trade today</span>'}
       <span class="kv">O <b>${px(st.o[k])}</b> H <b>${px(st.h[k])}</b> L <b>${px(st.l[k])}</b></span>
@@ -367,6 +405,7 @@ const TEMPLATE = `
     </div>
     <div class="gate"><span id="pHold" class="pill"></span><span id="pBuys" class="pill"></span><span id="gMsg"></span>
       <span class="sp"></span><span id="gIdx" class="mute"></span></div>
+    <div class="secbar" id="tSec" title="Sector strength vs the Midcap · tap for all sectors"></div>
   </header>
   <section class="left">
     <div class="quote" id="tQuote"></div>

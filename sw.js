@@ -4,13 +4,13 @@
 //  - Game files are cached as they are opened, still encrypted. A reveal file is only ever requested
 //    after its game ends, so it is only cached then.
 //  - Only this site's own files are handled; the app makes no outside requests.
-const VERSION = 'ts-app-2026-12-05c';
+const VERSION = 'ts-app-2026-12-05d';
 const DATA = 'ts-data-v1';                    // kept across app versions
 const SLOW_MS = 4000;
 const SHELL = [
   'index.html', 'manifest.json', 'css/app.css',
   'js/crypto.js', 'js/data.js', 'js/engine.js', 'js/fmt.js', 'js/game.js', 'js/indicators.js', 'js/keystore.js',
-  'js/main.js', 'js/offline.js', 'js/report.js', 'js/rules.js', 'js/store.js',
+  'js/main.js', 'js/offline.js', 'js/report.js', 'js/rules.js', 'js/sectors.js', 'js/store.js',
   'js/ui/cards.js', 'js/ui/chart.js', 'js/ui/games.js', 'js/ui/help.js', 'js/ui/journal.js', 'js/ui/report.js',
   'js/ui/settings.js', 'js/ui/tabs.js', 'js/ui/terminal.js', 'js/ui/ticket.js', 'js/ui/unlock.js',
   'vendor/lightweight-charts-5.3.0.mjs',

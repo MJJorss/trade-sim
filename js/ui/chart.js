@@ -1,7 +1,7 @@
 // Main chart: three panes on one time axis, so zoom, scroll and crosshair stay lined up.
 //   pane 0  the selected stock: candles, moving averages (EMA for Phase 2 later), red hold-gate shading
 //   pane 1  relative volume
-//   pane 2  the Midcap index with its 21-day average; days below it shaded red
+//   pane 2  the Midcap index as candles with its 21-day average; days below it shaded red
 // Time is the shown-day index (i × 86,400 s): every label is a D-number, never a date.
 import { createChart, createSeriesMarkers, CandlestickSeries, LineSeries, HistogramSeries, CrosshairMode, LineStyle }
   from '../../vendor/lightweight-charts-5.3.0.mjs';
@@ -18,6 +18,20 @@ export const COLORS = {
 const DEFAULT_BARS = { D: 130, W: 60 };
 const unit = () => ({ priceRange: { minValue: 0, maxValue: 1 } });
 const quiet = { priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false };
+
+// Midcap bar over shown days a..b (one day, or a week). Files built before the candles carry closes
+// only: then the bar opens at the previous close.
+function indexBar(x, a, b) {
+  const has = !!x.o;
+  let o = has ? x.o[a] : x.c[Math.max(0, a - 1)], h = -Infinity, l = Infinity;
+  for (let k = a; k <= b; k++) {
+    const ko = has ? x.o[k] : x.c[Math.max(0, k - 1)];
+    h = Math.max(h, has ? x.h[k] : Math.max(ko, x.c[k]));
+    l = Math.min(l, has ? x.l[k] : Math.min(ko, x.c[k]));
+  }
+  if (o == null) o = x.c[a];
+  return { ixo: o, ixh: h, ixl: l, ix: x.c[b] };
+}
 
 export class MainChart {
   constructor(el, legend, game) {
@@ -76,8 +90,9 @@ export class MainChart {
     if (this.show.idx) {
       n++;
       this.shade = c.addSeries(HistogramSeries, { ...quiet, priceScaleId: 'shade', color: COLORS.shade, autoscaleInfoProvider: unit }, n);
-      this.idx = c.addSeries(LineSeries, { color: COLORS.idx, lineWidth: 2, priceLineVisible: false, crosshairMarkerVisible: false,
-                                           priceFormat: { type: 'price', precision: 1, minMove: 0.1 } }, n);
+      this.idx = c.addSeries(CandlestickSeries, { upColor: COLORS.up, downColor: COLORS.down, borderVisible: false,
+        wickUpColor: COLORS.up, wickDownColor: COLORS.down, priceLineVisible: false,
+        priceFormat: { type: 'price', precision: 1, minMove: 0.1 } }, n);
       this.ma21 = c.addSeries(LineSeries, { ...quiet, color: COLORS.ma21, lineWidth: 1, lineStyle: LineStyle.Dashed }, n);
       c.priceScale('shade', n).applyOptions({ visible: false, scaleMargins: { top: 0, bottom: 0 } });
     }
@@ -174,7 +189,7 @@ export class MainChart {
     const shadeData = this.bars.map(b => b.closed ? { time: t(b), value: 1 } : { time: t(b) });
     this.shade?.setData(shadeData);
     this.shade0.setData(shadeData);
-    this.idx?.setData(line('ix'));
+    this.idx?.setData(this.bars.map(b => b.ix == null ? { time: t(b) } : { time: t(b), open: b.ixo, high: b.ixh, low: b.ixl, close: b.ix }));
     this.ma21?.setData(line('ixma'));
     this.lastTf = this.tf;
 
@@ -198,7 +213,7 @@ export class MainChart {
       const has = !Number.isNaN(st.c[i]);
       out.push({ i, o: has ? st.o[i] : null, h: has ? st.h[i] : null, l: has ? st.l[i] : null, c: has ? st.c[i] : null,
                  rv: has ? v(st.rv[i]) : null, ma20: v(st.ma20[i]), ma50: v(st.ma50[i]), ma150: v(st.ma150[i]),
-                 ma200: v(st.ma200[i]), ema: v(st.ema[i]), ix: x.c[i], ixma: x.ma21[i], closed: !x.hold[i] });
+                 ma200: v(st.ma200[i]), ema: v(st.ema[i]), ...indexBar(x, i, i), ixma: x.ma21[i], closed: !x.hold[i] });
     }
     return out;
   }
@@ -208,7 +223,7 @@ export class MainChart {
     const wb = new Map(weeklyBars(st, wk, upto).map(b => [b.w, b]));
     const weeks = [];
     for (let i = 0; i <= upto; i++) {
-      if (!weeks.length || weeks[weeks.length - 1].w !== wk[i]) weeks.push({ w: wk[i], i: ws.get(wk[i]), last: i, closed: false });
+      if (!weeks.length || weeks[weeks.length - 1].w !== wk[i]) weeks.push({ w: wk[i], i: ws.get(wk[i]), first: i, last: i, closed: false });
       const w = weeks[weeks.length - 1];
       w.last = i;
       if (!x.hold[i]) w.closed = true;
@@ -219,7 +234,7 @@ export class MainChart {
     let k = 0;
     return weeks.map(w => {
       const b = wb.get(w.w);
-      const out = { i: w.i, ix: x.c[w.last], ixma: x.ma21[w.last], closed: w.closed, o: null, h: null, l: null, c: null, rv: null };
+      const out = { i: w.i, ...indexBar(x, w.first, w.last), ixma: x.ma21[w.last], closed: w.closed, o: null, h: null, l: null, c: null, rv: null };
       if (b) {
         Object.assign(out, { o: b.o, h: b.h, l: b.l, c: b.c, rv: Number.isNaN(b.rv) ? null : b.rv,
                              ma20: Number.isNaN(m10[k]) ? null : m10[k], ma50: Number.isNaN(m40[k]) ? null : m40[k] });
@@ -247,7 +262,8 @@ export class MainChart {
       <div>${mas.map(([n, key]) => `<span style="color:${COLORS[key]}">${n} ${px(b[key])}</span>`).join(' ')}
         ${emaOn ? `<span style="color:${COLORS.ema}">EMA${this.g.rules.phase2_ema} ${px(b.ema)}</span>` : ''}
         ${b.rv != null ? `<span class="mute">RelVol ${num(b.rv, 1)}×</span>` : ''}</div>
-      <div class="ixleg"><span>Midcap ${num(b.ix, 1)}</span> <span style="color:${COLORS.ma21}">21-DMA ${num(b.ixma, 1)}</span>
+      <div class="ixleg"><span>Midcap ${num(b.ix, 1)}</span>${k > 0 ? ` <span class="${cls(b.ix - this.bars[k - 1].ix)}">${pct((b.ix / this.bars[k - 1].ix - 1) * 100)}</span>` : ''}
+        <span class="mute">H ${num(b.ixh, 1)} L ${num(b.ixl, 1)}</span> <span style="color:${COLORS.ma21}">21-DMA ${num(b.ixma, 1)}</span>
         ${b.closed ? '<span class="down">below</span>' : ''}</div>`;
   }
 

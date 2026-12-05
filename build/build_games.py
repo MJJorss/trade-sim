@@ -84,7 +84,74 @@ def load_game_inputs(data_dir: str) -> dict:
     g = {k: rd(f"v3_{k}.parquet") for k in ("games", "days", "gates", "ghost_trades", "ghost_equity")}
     rc = os.path.join(data_dir, "_private", "rules_card.json")
     g["rules"] = json.load(open(rc, encoding="utf-8")) if os.path.exists(rc) else None
+    ix = pd.read_parquet(os.path.join(data_dir, "indices.parquet"))
+    g["shape"] = candle_shape(ix[ix["index"] == SHAPE_INDEX])
+    g["groups"] = strength_groups(pd.read_csv(os.path.join(data_dir, "sectors.csv")), g["days"])
     return g
+
+
+# ─── Midcap candles ──────────────────────────────────────────────────────────
+# The gate's Midcap 150 close has no open/high/low before 2019. The candles take the close from the
+# gate (so they agree with its 21-day average and verdict) and the day's shape (open, high and low as
+# a ratio to that day's close) from the Midcap 100, which has full bars for every game. The same
+# source is used for every game, so the candles never hint at the period. On the days both exist
+# the two shapes agree closely (correlation 0.99, about 0.1 point apart).
+
+SHAPE_INDEX = "NIFTY MIDCAP 100"
+
+
+def candle_shape(ix: pd.DataFrame) -> pd.DataFrame:
+    """date-indexed open/high/low as ratios to the same day's close; only sane full bars."""
+    m = ix.sort_values("date").set_index("date")
+    ok = (m["has_ohlc"].astype(bool) & (m["close"] > 0) & (m["high"] >= m[["open", "close"]].max(axis=1))
+          & (m["low"] <= m[["open", "close"]].min(axis=1)) & (m["low"] > 0))
+    m = m[ok]
+    return pd.DataFrame({k: m[k] / m["close"] for k in ("open", "high", "low")})
+
+
+# ─── sector strength ─────────────────────────────────────────────────────────
+# One group per stock, in the vocabulary the list cards use: v3's own label where it has one, else
+# the house label in sectors.csv, else the house label most stocks of the same NSE basic industry
+# carry. Strength = median 20- and 60-day return of the group's liquid stocks, minus the Midcap's
+# return over the same sessions, as of each day's close (point-in-time: rows dated <= t only).
+
+NO_GROUP = ("UNKNOWN", "Others", "")
+
+
+def strength_groups(sectors: pd.DataFrame, days: pd.DataFrame) -> dict:
+    s = sectors.dropna(subset=["symbol"])
+    both = s.dropna(subset=["house_sector", "nse_basic_industry"])
+    cw = both.groupby("nse_basic_industry")["house_sector"].agg(lambda x: x.value_counts().index[0])
+    grp = dict(zip(s["symbol"], s["house_sector"].fillna(s["nse_basic_industry"].map(cw))))
+    v3 = days.drop_duplicates("symbol").set_index("symbol")["sector"]
+    grp.update({k: v for k, v in v3.items() if isinstance(v, str) and v not in NO_GROUP})
+    return {k: v for k, v in grp.items() if isinstance(v, str) and v not in NO_GROUP}
+
+
+def sector_table(feat: pd.DataFrame, gates: pd.DataFrame, groups: dict, since=None) -> pd.DataFrame:
+    """(date, grp) -> r20, r60 (% above the Midcap), n (liquid members); groups under
+    context.SECTOR_MIN_MEMBERS that day are left out."""
+    c = feat["close"].to_numpy(np.float64)
+    n = feat["n"].to_numpy()
+    r = {}
+    for w in (20, 60):
+        x = np.full(len(c), np.nan)
+        x[w:] = c[w:] / c[:-w] - 1
+        r[w] = np.where(n >= w, x, np.nan)              # rows are by stock then date: same stock when n >= w
+    cats = feat["symbol"].cat.categories
+    gcode = pd.Categorical(pd.Series(cats.astype(str)).map(groups))
+    gsym = np.asarray(gcode.codes)[feat["symbol"].cat.codes.to_numpy()]
+    use = (feat["v50"].to_numpy() >= context.FLOOR) & ~np.isnan(r[60]) & (gsym >= 0)
+    if since is not None:
+        use &= feat["date"].to_numpy() >= np.datetime64(since)
+    df = pd.DataFrame({"date": feat["date"].to_numpy()[use], "g": gsym[use], "r20": r[20][use], "r60": r[60][use]})
+    agg = df.groupby(["date", "g"]).agg(r20=("r20", "median"), r60=("r60", "median"), n=("r20", "size")).reset_index()
+    agg = agg[agg["n"] >= context.SECTOR_MIN_MEMBERS]
+    gc_ = gates.sort_values("date").set_index("date")["close"]
+    for w in (20, 60):
+        agg[f"r{w}"] = (agg[f"r{w}"] - agg["date"].map(gc_ / gc_.shift(w) - 1).to_numpy()) * 100
+    agg["grp"] = np.asarray(gcode.categories)[agg["g"].to_numpy()]
+    return agg.dropna(subset=["r20", "r60"]).drop(columns="g")
 
 
 # ─── encryption ──────────────────────────────────────────────────────────────
@@ -150,9 +217,12 @@ class Stocks:
 
 # ─── one game ────────────────────────────────────────────────────────────────
 
-def game(gid, start, end, cal, market, gates, days, ghost_tr, ghost_eq, st: Stocks, names, rng, strict=True):
+def game(gid, start, end, cal, market, gates, days, ghost_tr, ghost_eq, st: Stocks, names, rng, strict=True,
+         shape=None, sect=None, groups=None):
     """(playable, reveal) for one game. strict=False (look-ahead test on cut data) lets a stock
-    with no bars yet stand in as empty arrays."""
+    with no bars yet stand in as empty arrays. shape: candle_shape(); sect: sector_table();
+    groups: strength_groups()."""
+    groups = groups or {}
     i0 = int(np.searchsorted(cal, np.datetime64(start)))
     assert cal[i0] == np.datetime64(start)
     a, b = i0 - LEAD, i0 + PLAY - 1
@@ -181,8 +251,8 @@ def game(gid, start, end, cal, market, gates, days, ghost_tr, ghost_eq, st: Stoc
             if strict:
                 raise RuntimeError(f"{gid}: {s} is not in the price copy")
             tmap[s], scale_of[s] = ticker, 1.0
-            stocks.append({"t": ticker, "sector": sector_of.get(s) or "UNKNOWN", "size": size_of.get(s) or "",
-                           "w": {"h": [], "l": [], "c": []}, **{k: [None] * len(dates) for k in ("o", "h", "l", "c", "rv")},
+            stocks.append({"t": ticker, "sector": sector_of.get(s) or "UNKNOWN", "grp": groups.get(s),
+                           "size": size_of.get(s) or "", "w": {"h": [], "l": [], "c": []}, **{k: [None] * len(dates) for k in ("o", "h", "l", "c", "rv")},
                            "lk": []})
             continue
         fd = f["date"].to_numpy()
@@ -209,7 +279,7 @@ def game(gid, start, end, cal, market, gates, days, ghost_tr, ghost_eq, st: Stoc
         rv = f["rv"].to_numpy(np.float64)
         lk = f["lk"].to_numpy()
         stocks.append({
-            "t": ticker, "sector": sector_of.get(s) or "UNKNOWN", "size": size_of.get(s) or "",
+            "t": ticker, "sector": sector_of.get(s) or "UNKNOWN", "grp": groups.get(s), "size": size_of.get(s) or "",
             "w": {"h": [int(x) for x in wh], "l": [int(x) for x in wl], "c": [int(x) for x in wc]},
             "o": ints(o), "h": ints(h), "l": ints(l), "c": ints(c),
             "rv": [None if r < 0 or not np.isfinite(rv[r]) else int(round(rv[r] * 100)) for r in rows],
@@ -228,6 +298,14 @@ def game(gid, start, end, cal, market, gates, days, ghost_tr, ghost_eq, st: Stoc
     mk = market.set_index("date").reindex(dates)
     nb = float(mk["nifty"].iat[0])
     wk = pd.factorize((dates - pd.to_timedelta(dates.weekday, unit="D")).to_numpy())[0]
+    index = {"c": [_num(x / ib * 1000) for x in gg["close"]]}
+    sh = (shape if shape is not None else pd.DataFrame(columns=["open", "high", "low"])).reindex(dates)
+    for k, col in (("o", "open"), ("h", "high"), ("l", "low")):
+        ratio = sh[col].fillna(1.0).to_numpy(np.float64)            # no shape that day: a flat bar at the close
+        index[k] = [_num(x * q / ib * 1000) for x, q in zip(gg["close"], ratio)]
+    index.update({"ma21": [_num(x / ib * 1000) for x in gg["ma21"]], "hold": [int(x) for x in gg["hold_gate"]],
+                  "si": [int(x) for x in gg["new_buys_si"]], "buys": [int(x) for x in gg["new_buys"]]})
+    sec = sector_block(sect, dates, LEAD - SEC_BACK)
 
     lists, nlist = [], []
     by_day = {d: g for d, g in lst.groupby("date")}
@@ -242,11 +320,8 @@ def game(gid, start, end, cal, market, gates, days, ghost_tr, ghost_eq, st: Stoc
 
     playable = {
         "id": gid, "lead": LEAD, "play": PLAY, "warm": WARM, "capital": CAPITAL, "tick": TICK, "wk": [int(x) for x in wk],
-        "index": {"c": [_num(x / ib * 1000) for x in gg["close"]], "ma21": [_num(x / ib * 1000) for x in gg["ma21"]],
-                  "hold": [int(x) for x in gg["hold_gate"]], "si": [int(x) for x in gg["new_buys_si"]],
-                  "buys": [int(x) for x in gg["new_buys"]]},
-        "nifty": [_num(x / nb * 1000) for x in mk["nifty"]],
-        "stocks": stocks, "lists": lists, "n_list": nlist,
+        "index": index, "nifty": [_num(x / nb * 1000) for x in mk["nifty"]],
+        "stocks": stocks, "lists": lists, "n_list": nlist, "sec": sec,
     }
 
     # v3's own book on the same window (reveal only)
@@ -266,6 +341,24 @@ def game(gid, start, end, cal, market, gates, days, ghost_tr, ghost_eq, st: Stoc
     return playable, reveal
 
 
+SEC_BACK = 5                     # sector table starts this many sessions before play day 1 (rank change)
+
+
+def sector_block(sect, dates, start: int) -> dict:
+    """Sector strength for shown days start.. (by group): r20 / r60 in % above the Midcap, n members."""
+    days = dates[start:]
+    if sect is None:
+        return {"from": start, "g": [], "r20": [], "r60": [], "n": []}
+    t = sect[(sect["date"] >= days[0]) & (sect["date"] <= days[-1])]
+    gs = sorted(t["grp"].unique())
+    out = {"from": start, "g": gs}
+    for k, nd in (("r20", 1), ("r60", 1), ("n", 0)):
+        pv = t.pivot(index="date", columns="grp", values=k).reindex(index=days, columns=gs)
+        out[k] = [[None if not np.isfinite(v) else (int(v) if nd == 0 else round(float(v), nd)) for v in row]
+                  for row in pv.to_numpy(np.float64)]
+    return out
+
+
 # ─── whole build ─────────────────────────────────────────────────────────────
 
 def build(feat, market, gi, names, key: bytes, salt: bytes, seed=SEED, fingerprint="") -> dict[str, bytes]:
@@ -274,11 +367,13 @@ def build(feat, market, gi, names, key: bytes, salt: bytes, seed=SEED, fingerpri
     cal = market["date"].to_numpy()
     days = gi["days"].copy()
     games = gi["games"].sort_values("game").reset_index(drop=True)
+    since = cal[max(0, int(np.searchsorted(cal, games["start"].min().to_datetime64())) - LEAD)]
+    sect = sector_table(feat, gi["gates"], gi["groups"], since)
     files = {}
     for g in games.itertuples():
         rng = np.random.default_rng([seed, int(g.game[1:])])      # per game: any game rebuilds alone
         pl, rv = game(g.game, g.start, g.end, cal, market, gi["gates"], days, gi["ghost_trades"],
-                      gi["ghost_equity"], st, names, rng)
+                      gi["ghost_equity"], st, names, rng, shape=gi["shape"], sect=sect, groups=gi["groups"])
         files[f"games/{g.game}.bin"] = seal(key, f"games/{g.game}", _dump(pl))
         files[f"reveal/{g.game}.bin"] = seal(key, f"reveal/{g.game}", _dump(rv))
     files["games/check.bin"] = seal(key, "games/check", CHECK_TEXT)

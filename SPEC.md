@@ -12,7 +12,7 @@ The game becomes a simulation of trading with MJ's own system, v3: **one game = 
 |---|---|---|
 | Game unit | One stock, 250 lead-in + 120 play bars | **Market window**: 250 days of history, then 120 play days; 100 games, start dates spread over mid-2013 to 2026 |
 | What you trade | The one stock | **v3's own list for each day**, shown on the right as cards with mini charts, v3 rank, RS tier and stop distance; tap to open, Buy for a ticket pre-filled with v3's size and stop. Several positions at once (v3's slot and sector limits) |
-| Market context | Nifty regime, breadth | **Midcap index strip with its 21-day average**; days below it shaded red. Two gate pills: *Hold gate* and *New buys*. When the hold gate is closed the gate bar turns red and says v3 sells everything at that close |
+| Market context | Nifty regime, breadth | **Midcap index candles with its 21-day average** (close from the gate, day shape from a closely matching midcap index); days below it shaded red. **Sector strength strip**: top sectors by median 20/60-day return vs the Midcap, with a table of all sectors and each stock's sector rank. Two gate pills: *Hold gate* and *New buys*. When the hold gate is closed the gate bar turns red and says v3 sells everything at that close |
 | Entry | Market / Limit / SL-M on the next bar | **Buy at close** (where v3 buys) plus the v1.1 order types for later days |
 | Rule breaks | v1.1 list | Buying with a gate closed, holding through a gate close, size or stop beyond v3's, slots / sector cap, missed Phase 2 exit (the v1.1 list is replaced) |
 | Chart | 1D / 1W | + **zoom in / out** (buttons, wheel, pinch), drag to pan, Fit |

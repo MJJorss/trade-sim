@@ -2,6 +2,7 @@
 Tests for the Market-mode build. Run after a build:
 
     $env:TRADE_SIM_DATA = "<data folder>"; $env:TRADE_SIM_PASS = "<passphrase used for the build>"
+    ($env:TRADE_SIM_OUT = "<build folder>" to test a build outside data/)
     python build/tests/test_games.py
 
 1. v3 list: the private run reproduced v3 exactly and its list checks passed
@@ -12,6 +13,8 @@ Tests for the Market-mode build. Run after a build:
 5. Reproducibility: same inputs, seed, passphrase and salt give identical bytes
 6. Alignment: v3's own trades and the list prices sit on the game's bars
 7. Indicators: MAs, 52-week high/low and ATR derived from the shipped ticks match the full-history values
+8. Midcap candles and sector strength: candles close on the gate close and are whole bars; the
+   sector table matches a direct recount from the price copy
 """
 
 from __future__ import annotations
@@ -34,7 +37,7 @@ import context  # noqa: E402
 
 DATA = os.environ.get("TRADE_SIM_DATA")
 PASS = os.environ.get("TRADE_SIM_PASS")
-OUT = os.path.join(bg.REPO, "data")
+OUT = os.environ.get("TRADE_SIM_OUT") or os.path.join(bg.REPO, "data")     # another build folder, e.g. a test build
 
 
 @unittest.skipUnless(DATA and PASS, "set TRADE_SIM_DATA and TRADE_SIM_PASS")
@@ -98,8 +101,10 @@ class Games(unittest.TestCase):
             cut_feat, cut_mkt = context.compute(context.load_inputs(DATA, cutoff=t))
             st = bg.Stocks(cut_feat)
             rng = np.random.default_rng([bg.SEED, int(p.game[1:])])
+            sect = bg.sector_table(cut_feat, self.gi["gates"], self.gi["groups"])
             pl, _ = bg.game(p.game, p.start, p.end, cal, cut_mkt, self.gi["gates"], self.gi["days"],
-                            self.gi["ghost_trades"], self.gi["ghost_equity"], st, names, rng, strict=False)
+                            self.gi["ghost_trades"], self.gi["ghost_equity"], st, names, rng, strict=False,
+                            shape=self.gi["shape"], sect=sect, groups=self.gi["groups"])
             full = self.games[p.game]
             self.assertEqual([s["t"] for s in pl["stocks"]], [s["t"] for s in full["stocks"]])
             for a, b in zip(pl["stocks"], full["stocks"]):
@@ -112,6 +117,15 @@ class Games(unittest.TestCase):
                 self.assertEqual([x for x in a["lk"] if x <= k], [x for x in b["lk"] if x <= k])
             self.assertEqual(pl["nifty"][:k + 1], full["nifty"][:k + 1])
             self.assertEqual(pl["lists"][:61], full["lists"][:61])
+            for f in ("o", "h", "l", "c", "ma21", "hold"):
+                self.assertEqual(pl["index"][f][:k + 1], full["index"][f][:k + 1], f"{p.game} index {f}")
+            a, b = pl["sec"], full["sec"]
+            upto = k - b["from"] + 1
+            for f in ("r20", "r60", "n"):
+                cut = [dict(zip(a["g"], row)) for row in a[f][:upto]]
+                whole = [{g: v for g, v in zip(b["g"], row) if v is not None} for row in b[f][:upto]]
+                self.assertEqual([{g: v for g, v in r.items() if v is not None} for r in cut], whole,
+                                 f"{p.game} sector {f} changes when data is cut")
             checked += 1
             del cut_feat, cut_mkt, st
             gc.collect()
@@ -126,8 +140,8 @@ class Games(unittest.TestCase):
     # 3 ────────────────────────────────────────────────────────────────────
     def test_3_anonymisation(self):
         date_re = re.compile(r"(19|20)\d\d-\d\d-\d\d|\d\d-(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)")
-        keys = {"id", "lead", "play", "warm", "capital", "tick", "wk", "index", "nifty", "stocks", "lists", "n_list"}
-        skeys = {"t", "sector", "size", "w", "o", "h", "l", "c", "rv", "lk"}
+        keys = {"id", "lead", "play", "warm", "capital", "tick", "wk", "index", "nifty", "stocks", "lists", "n_list", "sec"}
+        skeys = {"t", "sector", "grp", "size", "w", "o", "h", "l", "c", "rv", "lk"}
         worst = 1.0
         for gid, gm in self.games.items():
             txt = json.dumps(gm, ensure_ascii=False)
@@ -263,6 +277,59 @@ class Games(unittest.TestCase):
                 n += 1
         print(f"\n  indicators: {n} stocks rebuilt from ticks; worst error " +
               ", ".join(f"{k} {v * 100:.2f}%" for k, v in worst.items()))
+
+    # 8 ────────────────────────────────────────────────────────────────────
+    def test_8_candles_and_sectors(self):
+        g = self.gi["gates"].set_index("date")
+        feat, market = self.feat()
+        cal = market["date"].to_numpy()
+        flat = 0
+        for gid, gm in self.games.items():
+            ix = gm["index"]
+            st = self.gi["games"].set_index("game").loc[gid]
+            i0 = int(np.searchsorted(cal, np.datetime64(st["start"])))
+            shown = pd.DatetimeIndex(cal[i0 - bg.LEAD:i0 + bg.PLAY])
+            gc_ = g["close"].reindex(shown).to_numpy()
+            self.assertTrue(np.allclose(np.array(ix["c"]) / 1000 * gc_[0], gc_, rtol=1e-5), f"{gid} candle close != gate")
+            for o, h, l, c in zip(ix["o"], ix["h"], ix["l"], ix["c"]):
+                self.assertGreaterEqual(h + 0.011, max(o, c), gid)
+                self.assertLessEqual(l - 0.011, min(o, c), gid)
+                flat += o == h == l == c
+            sec = gm["sec"]
+            self.assertEqual(sec["from"], bg.LEAD - bg.SEC_BACK)
+            for f in ("r20", "r60", "n"):
+                self.assertEqual(len(sec[f]), bg.PLAY + bg.SEC_BACK)
+                self.assertTrue(all(len(r) == len(sec["g"]) for r in sec[f]))
+            self.assertTrue(all(sum(v is not None for v in r) >= 10 for r in sec["n"]), f"{gid}: few sectors")
+            self.assertTrue(all(v is None or v >= context.SECTOR_MIN_MEMBERS for r in sec["n"] for v in r))
+            self.assertTrue(all(s["grp"] not in bg.NO_GROUP for s in gm["stocks"]), gid)
+        # direct recount for one group on one day
+        gm = self.games[sorted(self.games)[50]]
+        st = self.gi["games"].set_index("game").loc[sorted(self.games)[50]]
+        i0 = int(np.searchsorted(cal, np.datetime64(st["start"])))
+        day = pd.Timestamp(cal[i0 + 30])
+        sec = gm["sec"]
+        row = bg.LEAD + 30 - sec["from"]
+        gname = sec["g"][int(np.nanargmax([np.nan if v is None else v for v in sec["n"][row]]))]
+        mem = [s for s, x in self.gi["groups"].items() if x == gname]
+        r20 = []
+        stx = bg.Stocks(feat)
+        for s in mem:
+            f = stx.frame(s)
+            if f is None:
+                continue
+            f = f[f["date"] <= day]
+            if len(f) < 61 or f["date"].iat[-1] != day or not f["v50"].iat[-1] >= context.FLOOR:
+                continue
+            r20.append(f["close"].iat[-1] / f["close"].iat[-21] - 1)
+        mid = g["close"].loc[:day]
+        want = (np.median(r20) - (mid.iat[-1] / mid.iat[-21] - 1)) * 100
+        k = sec["g"].index(gname)
+        self.assertEqual(sec["n"][row][k], len(r20))
+        self.assertAlmostEqual(sec["r20"][row][k], round(want, 1), delta=0.051)
+        print(f"\n  candles: {len(self.games)} games close on the gate, {flat} flat bars; "
+              f"sector recount {gname}: {len(r20)} stocks, {want:.2f}% vs Midcap")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

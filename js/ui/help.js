@@ -10,15 +10,22 @@ const HOW = [
   ['Reading the screen',
    `<b>Top bar:</b> game, day, your NAV, cash, heat (total risk to your stops) and slots used, plus the two gates.
     <b>Main chart:</b> the selected stock with its 20, 50, 150 and 200-day averages and relative volume (volume as a
-    multiple of its 50-day average). <b>Midcap strip</b> under it: the Midcap index with its 21-day average.
-    <b>Right column:</b> today's list. <b>Tabs</b> at the bottom: positions, orders, trade log and rule breaks.`],
+    multiple of its 50-day average). <b>Midcap strip</b> under it: the Midcap index candles with its 21-day average.
+    <b>Vol</b> and <b>Midcap</b> buttons hide those panes to give the stock more room. <b>Right column:</b> today's list. <b>Tabs</b> at the bottom: positions, orders, trade log and rule breaks.`],
   ['The two gates and the red shading',
    `<b>Hold gate:</b> the Midcap index must close above its 21-day average. On a day it closes below, the day is
     shaded red on the Midcap strip and in the stock chart, the gate bar turns red, and v3 sells everything at that
     close and buys nothing. <b>New buys:</b> the Super Indicator on the same index must also be bullish before v3
     buys; when it is not, the gate bar turns amber and v3 only holds.`],
+  ['Sector strength',
+   `The strip under the gate bar shows the five strongest sectors that day, with ▲▼ for places moved in the last
+    week. Tap it for every sector. Strength is the median return of a sector's traded stocks over 20 and 60 days,
+    minus the Midcap's return over the same days, ranked on the average of the two. Cards and the price row show
+    each stock's sector rank (green = top 5, red = bottom 5). Where a card says UNKNOWN, the chip names the closest
+    sector. The Midcap candles take each day's close from the gate and the day's shape from a closely matching
+    midcap index, so the gate verdict and its average always agree with the chart.`],
   ['Picking from the list',
-   `The cards are in v3's order. Each shows a mini chart, sector, size class, RS tier, RS strength, v3's stop
+   `The cards are in v3's order. Each shows a mini chart, sector and its strength rank, size class, RS tier, RS strength, v3's stop
     distance and the size v3 would buy given your NAV and open risk right now. Tap a card to open it in the main
     chart. <b>Buy</b> opens an order ticket filled in with v3's size and stop; you can change both.
     "+N more" means v3 had more names that day than the 12 shown.`],

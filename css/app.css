@@ -248,3 +248,18 @@ label.btn { cursor: pointer; }
 .tabbar button.fold { color: var(--mute); font-size: 12px; border-bottom-color: transparent; }
 .tabbar button.fold:hover { color: var(--text); }
 .legend.no-idx .ixleg { display: none; }
+
+/* sector strength: strip under the gate bar, chips on cards and the quote, the full table */
+.secbar { display: flex; align-items: center; gap: 12px; padding: 3px 10px; border-top: 1px solid var(--line);
+          font-size: 12px; white-space: nowrap; overflow: hidden; cursor: pointer; min-height: 24px; }
+.secbar .lab { color: var(--mute); font-size: 11px; letter-spacing: .04em; }
+.secbar .sec b { color: var(--up); margin-right: 2px; }
+.secbar button.link { background: none; border: 0; color: #4184f3; cursor: pointer; font-size: 12px; padding: 0; }
+.secbar:hover { background: #121722; }
+.schip { display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 3px; background: #1a2030; color: var(--mute); font-size: 11px; white-space: nowrap; }
+.schip.top { background: rgba(38,166,154,.18); color: #7fd8cc; }
+.schip.bot { background: rgba(239,83,80,.16); color: #f2a09e; }
+.card .r2 { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.sectab { max-height: 60vh; overflow: auto; margin: 8px 0; }
+.sectab tr.sel td { background: #1b2433; }
+.modal:has(.sectab) { max-width: 640px; }
