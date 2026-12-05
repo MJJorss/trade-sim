@@ -43,22 +43,48 @@ export class MainChart {
     this.ma = {};
     for (const k of ['ma20', 'ma50', 'ma150', 'ma200']) this.ma[k] = c.addSeries(LineSeries, { ...quiet, color: COLORS[k], lineWidth: 1 }, 0);
     this.ema = c.addSeries(LineSeries, { ...quiet, color: COLORS.ema, lineWidth: 1, lineStyle: LineStyle.Dashed, visible: false }, 0);
-    this.vol = c.addSeries(HistogramSeries, { ...quiet, priceFormat: { type: 'custom', minMove: 0.01, formatter: v => v.toFixed(1) + '×' } }, 1);
-    this.shade = c.addSeries(HistogramSeries, { ...quiet, priceScaleId: 'shade', color: COLORS.shade, autoscaleInfoProvider: unit }, 2);
-    this.idx = c.addSeries(LineSeries, { color: COLORS.idx, lineWidth: 2, priceLineVisible: false, crosshairMarkerVisible: false,
-                                         priceFormat: { type: 'price', precision: 1, minMove: 0.1 } }, 2);
-    this.ma21 = c.addSeries(LineSeries, { ...quiet, color: COLORS.ma21, lineWidth: 1, lineStyle: LineStyle.Dashed }, 2);
     c.priceScale('shade0', 0).applyOptions({ visible: false, scaleMargins: { top: 0, bottom: 0 } });
-    c.priceScale('shade', 2).applyOptions({ visible: false, scaleMargins: { top: 0, bottom: 0 } });
-    const panes = c.panes();
-    panes[0].setStretchFactor(3.2);
-    panes[1].setStretchFactor(0.65);
-    panes[2].setStretchFactor(1.35);
+    this.show = { vol: true, idx: true };
+    this.buildLower();
     c.subscribeCrosshairMove(p => this.showLegend(p && p.time != null ? Math.round(p.time / DAY) : null));
     this.marks = createSeriesMarkers(this.candles, []);
     this.lines = [];
     this.overlay = { lines: [], fills: [] };
     this.wireDrag(el);
+  }
+
+  // Show or hide the relative-volume and Midcap panes. A hidden pane is removed so the stock gets
+  // the room; the red gate shading stays on the stock's own pane either way.
+  setPanes(show) {
+    if (show.vol === this.show.vol && show.idx === this.show.idx) return;
+    this.show = { ...show };
+    this.buildLower();
+    if (this.st) this.render(this.st, this.upto);
+    this.legend.classList.toggle('no-idx', !show.idx);
+  }
+
+  // (Re)creates the panes under the stock's: relative volume, then the Midcap with its average.
+  buildLower() {
+    const c = this.chart;
+    while (c.panes().length > 1) c.removePane(c.panes().length - 1);
+    this.vol = this.shade = this.idx = this.ma21 = null;
+    let n = 0;
+    if (this.show.vol) {
+      n++;
+      this.vol = c.addSeries(HistogramSeries, { ...quiet, priceFormat: { type: 'custom', minMove: 0.01, formatter: v => v.toFixed(1) + '×' } }, n);
+    }
+    if (this.show.idx) {
+      n++;
+      this.shade = c.addSeries(HistogramSeries, { ...quiet, priceScaleId: 'shade', color: COLORS.shade, autoscaleInfoProvider: unit }, n);
+      this.idx = c.addSeries(LineSeries, { color: COLORS.idx, lineWidth: 2, priceLineVisible: false, crosshairMarkerVisible: false,
+                                           priceFormat: { type: 'price', precision: 1, minMove: 0.1 } }, n);
+      this.ma21 = c.addSeries(LineSeries, { ...quiet, color: COLORS.ma21, lineWidth: 1, lineStyle: LineStyle.Dashed }, n);
+      c.priceScale('shade', n).applyOptions({ visible: false, scaleMargins: { top: 0, bottom: 0 } });
+    }
+    const panes = c.panes();
+    panes[0].setStretchFactor(3.2);
+    if (this.show.vol) panes[1].setStretchFactor(0.65);
+    if (this.show.idx) panes[n].setStretchFactor(1.35);
   }
 
   // Position and order lines on the stock, ▲▼ at fills. The stop line ("kind: stop") can be dragged.
@@ -143,13 +169,13 @@ export class MainChart {
     this.ma.ma200.applyOptions({ visible: this.tf === 'D' });
     this.ema.setData(line('ema'));
     this.ema.applyOptions({ visible: !!opts.showEma && this.tf === 'D' });
-    this.vol.setData(this.bars.map(b => b.rv == null ? { time: t(b) } : { time: t(b), value: b.rv,
+    this.vol?.setData(this.bars.map(b => b.rv == null ? { time: t(b) } : { time: t(b), value: b.rv,
       color: b.c >= b.o ? 'rgba(38,166,154,0.55)' : 'rgba(239,83,80,0.55)' }));
     const shadeData = this.bars.map(b => b.closed ? { time: t(b), value: 1 } : { time: t(b) });
-    this.shade.setData(shadeData);
+    this.shade?.setData(shadeData);
     this.shade0.setData(shadeData);
-    this.idx.setData(line('ix'));
-    this.ma21.setData(line('ixma'));
+    this.idx?.setData(line('ix'));
+    this.ma21?.setData(line('ixma'));
     this.lastTf = this.tf;
 
     const n = this.bars.length;

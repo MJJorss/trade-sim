@@ -23,6 +23,7 @@ export class Terminal {
     this.chart.setTf(saved.tf || 'D');
     this.ticket = new Ticket(this.$('#tTicket'), this);
     this.wire();
+    this.applyView();
     this.save();
     this.draw(true);
   }
@@ -46,13 +47,28 @@ export class Terminal {
       const c = e.target.closest('.card');
       if (c) this.select(c.dataset.t);
     };
-    $('#tQuote').onclick = e => {
+    $('#tQbtn').onclick = e => {
       const b = e.target.closest('[data-qside]');
       if (b) this.openTicket(this.sel, b.dataset.qside);
     };
+    $('#paneBox').onclick = e => {
+      const b = e.target.closest('[data-pane]');
+      if (!b) return;
+      const k = b.dataset.pane === 'vol' ? 'showVol' : 'showIdx';
+      store.setSetting(k, !this.view()[k]);
+      this.applyView();
+    };
+    $('#tFold').onclick = () => {
+      store.setSetting('panel', this.view().panel === 'closed' ? 'open' : 'closed');
+      this.applyView();
+    };
     $('#tTabs').onclick = e => {
       const tb = e.target.closest('[data-tab]');
-      if (tb) { this.tab = tb.dataset.tab; return this.drawTabs(); }
+      if (tb) {
+        this.tab = tb.dataset.tab;
+        if (this.view().panel === 'closed') { store.setSetting('panel', 'open'); this.applyView(); }
+        return this.drawTabs();
+      }
       const sell = e.target.closest('[data-sell]');
       if (sell) { this.select(sell.dataset.sell); return this.openTicket(sell.dataset.sell, 'sell'); }
       const cn = e.target.closest('[data-cancel]');
@@ -87,6 +103,24 @@ export class Terminal {
       else if (e.key === 'Escape') { this.$('#tMenuBox').classList.remove('open'); this.closeTicket(); }
     };
     document.addEventListener('keydown', this.onKey);
+  }
+
+  // Screen layout choices, kept per device. With no choice yet, a short screen starts with the
+  // bottom panel folded so the chart gets the room.
+  view() {
+    const s = store.settings();
+    return { showVol: s.showVol !== false, showIdx: s.showIdx !== false,
+             panel: s.panel || (innerHeight < 700 ? 'closed' : 'open') };
+  }
+
+  applyView() {
+    const v = this.view(), $ = this.$;
+    this.chart.setPanes({ vol: v.showVol, idx: v.showIdx });
+    $('#paneBox [data-pane="vol"]').classList.toggle('on', v.showVol);
+    $('#paneBox [data-pane="idx"]').classList.toggle('on', v.showIdx);
+    $('#tTabs').classList.toggle('folded', v.panel === 'closed');
+    $('#tFold').textContent = v.panel === 'closed' ? '▴ Show' : '▾ Hide';
+    $('#tFold').title = v.panel === 'closed' ? 'Show the positions panel' : 'Hide this panel to give the chart more room';
   }
 
   // ─── actions ─────────────────────────────────────────────────────────────
@@ -292,9 +326,8 @@ export class Terminal {
       <span class="kv">O <b>${px(st.o[k])}</b> H <b>${px(st.h[k])}</b> L <b>${px(st.l[k])}</b></span>
       <span class="kv">Prev <b>${px(prev)}</b></span>
       <span class="kv">52W <b>${px(st.hi52[k])}</b> / <b>${px(st.lo52[k])}</b> <span class="${cls(fromHi)}">${pct(fromHi, 1)} from high</span></span>
-      <span class="kv" title="RelVol ${Number.isNaN(st.rv[k]) ? '—' : num(st.rv[k], 1) + '×'}">ATR <b>${px(st.atr[k])}</b> <span class="mute">(${num(st.atr[k] / c * 100, 1)}%)</span></span>
-      <span class="sp"></span>
-      <button class="qbuy" data-qside="buy" ${done ? 'disabled' : ''}>BUY</button>
+      <span class="kv" title="RelVol ${Number.isNaN(st.rv[k]) ? '—' : num(st.rv[k], 1) + '×'}">ATR <b>${px(st.atr[k])}</b> <span class="mute">(${num(st.atr[k] / c * 100, 1)}%)</span></span>`;
+    this.$('#tQbtn').innerHTML = `<button class="qbuy" data-qside="buy" ${done ? 'disabled' : ''}>BUY</button>
       <button class="qsell" data-qside="sell" ${held && !done ? '' : 'disabled'}>SELL</button>`;
   }
 
@@ -340,12 +373,14 @@ const TEMPLATE = `
     <div class="chartbar">
       <span class="seg" id="tfBox"><button data-tf="D">1D</button><button data-tf="W">1W</button></span>
       <span class="seg"><button id="zIn" title="Zoom in (+)">+</button><button id="zOut" title="Zoom out (−)">−</button><button id="zFit" title="Show all (F)">Fit</button></span>
-      <span class="mute small">drag to scroll · wheel or pinch to zoom · drag the red stop line to move it · red shading = Midcap below its 21-day average</span>
+      <span class="seg" id="paneBox"><button data-pane="vol" title="Show or hide the relative-volume pane">Vol</button><button data-pane="idx" title="Show or hide the Midcap pane">Midcap</button></span>
+      <span class="mute small hint">drag to scroll · wheel or pinch to zoom · drag the red stop line to move it · red shading = Midcap below its 21-day average</span>
+      <span class="qbtns" id="tQbtn"></span>
     </div>
     <div class="chartwrap"><div id="tChart"></div><div class="legend" id="tLegend"></div></div>
     <div id="tPrompts" class="prompts"></div>
     <div class="tabs" id="tTabs">
-      <div class="tabbar"><button data-tab="pos">Positions<i></i></button><button data-tab="ord">Orders<i></i></button><button data-tab="log">Trade log<i></i></button><button data-tab="brk">Rule breaks<i></i></button></div>
+      <div class="tabbar"><button data-tab="pos">Positions<i></i></button><button data-tab="ord">Orders<i></i></button><button data-tab="log">Trade log<i></i></button><button data-tab="brk">Rule breaks<i></i></button><span class="sp"></span><button class="fold" id="tFold"></button></div>
       <div class="tabbody" id="tTabBody"></div>
     </div>
   </section>

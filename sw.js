@@ -4,7 +4,7 @@
 //  - Game files are cached as they are opened, still encrypted. A reveal file is only ever requested
 //    after its game ends, so it is only cached then.
 //  - Only this site's own files are handled; the app makes no outside requests.
-const VERSION = 'ts-app-2026-12-05b';
+const VERSION = 'ts-app-2026-12-05c';
 const DATA = 'ts-data-v1';                    // kept across app versions
 const SLOW_MS = 4000;
 const SHELL = [

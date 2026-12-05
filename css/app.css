@@ -237,3 +237,14 @@ b { font-weight: 600; }
 .btn.danger { border-color: #6b2226; color: #ff8a80; }
 label.btn { cursor: pointer; }
 @media (max-width: 760px) { .rc-tiles { grid-template-columns: 1fr; } .rc-chart { height: 280px; } }
+
+/* layout controls: fold the bottom panel, hide lower chart panes, keep the price row on one line */
+.quote { flex-wrap: nowrap; overflow: hidden; }
+.chartbar .hint { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qbtns { display: flex; gap: 6px; margin-left: auto; }
+.tabs.folded { height: auto; }
+.tabs.folded .tabbody { display: none; }
+.tabbar .sp { flex: 1; }
+.tabbar button.fold { color: var(--mute); font-size: 12px; border-bottom-color: transparent; }
+.tabbar button.fold:hover { color: var(--text); }
+.legend.no-idx .ixleg { display: none; }
