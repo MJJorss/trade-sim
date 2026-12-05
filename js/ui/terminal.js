@@ -1,0 +1,357 @@
+// The play screen: charts, v3's list, the gates, the order ticket, the tabs and v3's exit prompts.
+import { MainChart, LineStyle } from './chart.js';
+import { renderCards } from './cards.js';
+import { Ticket } from './ticket.js';
+import { renderTab, tabCounts } from './tabs.js';
+import { Book, newState } from '../engine.js';
+import { NOTES } from '../rules.js';
+import { store } from '../store.js';
+import { px, inr, pct, num, cls, esc, signed } from '../fmt.js';
+
+export class Terminal {
+  constructor(app, game) {
+    this.app = app;
+    this.g = game;
+    const saved = store.game(game.id) || { status: 'play', tf: 'D' };
+    // games saved before orders existed carry only a day number
+    this.book = new Book(game, saved.book || newState(game, { day: saved.day || 0, model: store.settings().model }));
+    this.sel = saved.sel;
+    this.tab = 'pos';
+    app.innerHTML = TEMPLATE;
+    this.$ = s => app.querySelector(s);
+    this.chart = new MainChart(this.$('#tChart'), this.$('#tLegend'), game);
+    this.chart.setTf(saved.tf || 'D');
+    this.ticket = new Ticket(this.$('#tTicket'), this);
+    this.wire();
+    this.save();
+    this.draw(true);
+  }
+
+  wire() {
+    const $ = this.$;
+    $('#tNext').onclick = () => this.next();
+    $('#zIn').onclick = () => this.chart.zoom(0.7);
+    $('#zOut').onclick = () => this.chart.zoom(1 / 0.7);
+    $('#zFit').onclick = () => this.chart.fit();
+    $('#tfBox').onclick = e => {
+      const b = e.target.closest('[data-tf]');
+      if (!b || b.dataset.tf === this.chart.tf) return;
+      this.chart.setTf(b.dataset.tf);
+      this.save();
+      this.draw();
+    };
+    $('#tList').onclick = e => {
+      const buy = e.target.closest('[data-buy]');
+      if (buy) { this.select(buy.dataset.buy); return this.openTicket(buy.dataset.buy, 'buy'); }
+      const c = e.target.closest('.card');
+      if (c) this.select(c.dataset.t);
+    };
+    $('#tQuote').onclick = e => {
+      const b = e.target.closest('[data-qside]');
+      if (b) this.openTicket(this.sel, b.dataset.qside);
+    };
+    $('#tTabs').onclick = e => {
+      const tb = e.target.closest('[data-tab]');
+      if (tb) { this.tab = tb.dataset.tab; return this.drawTabs(); }
+      const sell = e.target.closest('[data-sell]');
+      if (sell) { this.select(sell.dataset.sell); return this.openTicket(sell.dataset.sell, 'sell'); }
+      const cn = e.target.closest('[data-cancel]');
+      if (cn) { this.book.cancel(+cn.dataset.cancel); this.toast([{ k: 'note', text: `Order #${cn.dataset.cancel} cancelled` }]); return this.after(); }
+      const row = e.target.closest('tr[data-t]');
+      if (row && this.g.byT.has(row.dataset.t)) this.select(row.dataset.t);
+    };
+    $('#tPrompts').onclick = e => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      if (b.dataset.sellall != null) return this.sellAllAtClose();
+      if (b.dataset.p2) return this.placeOrder({ t: b.dataset.p2, side: 'sell', type: 'close', qty: this.book.s.pos[b.dataset.p2].qty });
+      if (b.dataset.show) this.select(b.dataset.show);
+    };
+    $('#tMenu').onclick = () => $('#tMenuBox').classList.toggle('open');
+    $('#tMenuBox').onclick = e => {
+      const b = e.target.closest('[data-go]');
+      if (!b) return;
+      $('#tMenuBox').classList.remove('open');
+      if (b.dataset.go === 'forget') document.dispatchEvent(new CustomEvent('ts:forget'));
+      else location.hash = b.dataset.go;
+    };
+    $('#tHelp').onclick = () => (location.hash = '#help');
+    this.onKey = e => {
+      if (e.target.closest && e.target.closest('input,textarea,select')) return;
+      if (e.key === 'ArrowRight') { e.preventDefault(); this.next(); }
+      else if (e.key === '+' || e.key === '=') this.chart.zoom(0.7);
+      else if (e.key === '-') this.chart.zoom(1 / 0.7);
+      else if (e.key === 'f' || e.key === 'F') this.chart.fit();
+      else if (e.key === 'b' || e.key === 'B') this.openTicket(this.sel, 'buy');
+      else if ((e.key === 's' || e.key === 'S') && this.book.s.pos[this.sel]) this.openTicket(this.sel, 'sell');
+      else if (e.key === 'Escape') { this.$('#tMenuBox').classList.remove('open'); this.closeTicket(); }
+    };
+    document.addEventListener('keydown', this.onKey);
+  }
+
+  // ─── actions ─────────────────────────────────────────────────────────────
+  select(t) {
+    this.sel = t;
+    this.save();
+    this.draw();
+  }
+
+  openTicket(t, side) {
+    if (this.book.s.done || !t) return;
+    this.ticket.open(t, side);
+  }
+  closeTicket() { this.ticket.close(); }
+
+  placeOrder(o) {
+    const r = this.book.place(o);
+    this.toast(r.ev);
+    if (r.ok) this.closeTicket();
+    else this.ticket.render();
+    this.after();
+  }
+
+  sellAllAtClose() {
+    const ev = [];
+    for (const p of this.book.positions()) ev.push(...this.book.place({ t: p.t, side: 'sell', type: 'close', qty: p.qty }).ev);
+    this.toast(ev);
+    this.after();
+  }
+
+  changeStop(t, price) {
+    const r = this.book.setStop(t, price);
+    if (!r.ok) return this.toast([{ k: 'reject', text: r.why }]);
+    this.toast([{ k: 'note', text: price == null ? `${t}: stop removed` : `${t}: stop now ${px(price)}` }, ...r.ev]);
+    this.after();
+  }
+
+  changeTarget(t, price) {
+    const r = this.book.setTarget(t, price);
+    if (!r.ok) return this.toast([{ k: 'reject', text: r.why }]);
+    this.toast([{ k: 'note', text: price == null ? `${t}: target removed` : `${t}: target now ${px(price)}` }]);
+    this.after();
+  }
+
+  after() {
+    this.save();
+    this.draw();
+    if (this.ticket.isOpen()) this.ticket.render();
+  }
+
+  save() {
+    const old = store.game(this.g.id) || {};
+    store.setGame(this.g.id, { ...old, day: this.book.d, sel: this.sel, tf: this.chart.tf,
+                               status: this.book.s.done ? 'done' : 'play', book: this.book.s });
+  }
+
+  next() {
+    if (this.book.s.done) { location.hash = '#report/' + this.g.id; return; }
+    if (this.book.d >= this.g.play - 1) return this.confirmFinish();
+    this.closeTicket();
+    const ev = this.book.advance();
+    this.toast(ev.filter(x => x.k !== 'placed'));
+    this.after();
+  }
+
+  confirmFinish() {
+    const n = this.book.positions().length;
+    this.modal(`<h2>Finish the game</h2>
+      <p>This is day ${this.g.play}, the last day.${n ? ` Your ${n} open position${n > 1 ? 's are' : ' is'} sold at today's close (a time exit).` : ''}</p>
+      <div class="actions"><button class="primary" data-finish>Finish</button><button class="btn" data-close>Not yet</button></div>`);
+  }
+
+  summary() {
+    const s = this.book.s, cap = this.g.rules.capital, nav = this.book.nav();
+    const tr = s.trades, wins = tr.filter(t => t.net > 0).length;
+    const clean = tr.filter(t => !t.breaks.length), dirty = tr.filter(t => t.breaks.length);
+    const avg = a => (a.length ? a.reduce((x, t) => x + (t.r ?? 0), 0) / a.length : NaN);
+    const nb = s.breaks.filter(b => !NOTES.has(b.rule)).length;
+    this.modal(`<h2>Game ${parseInt(this.g.id.slice(1), 10)} finished</h2>
+      <table class="tk-info sum"><tr><td>Final NAV</td><td><b>${inr(nav)}</b> <span class="${cls(nav - cap)}">${pct((nav / cap - 1) * 100)}</span></td></tr>
+        <tr><td>Trades</td><td>${tr.length} · won ${wins} (${tr.length ? Math.round(wins / tr.length * 100) : 0}%)</td></tr>
+        <tr><td>Clean trades</td><td>${clean.length} · avg ${num(avg(clean), 2)}R</td></tr>
+        <tr><td>Rule-break trades</td><td>${dirty.length} · avg ${num(avg(dirty), 2)}R</td></tr>
+        <tr><td>Rule breaks logged</td><td>${nb}</td></tr>
+        <tr><td>Charges paid</td><td>${inr(tr.reduce((a, t) => a + t.charges, 0))}</td></tr></table>
+      <p class="mute">The report card puts you next to v3's own book on these same days, and reveals the real names and dates.</p>
+      <div class="actions"><button class="primary" data-go="#report/${this.g.id}">See the report card</button><button class="btn" data-close>Look at the chart</button></div>`);
+  }
+
+  modal(html) {
+    const box = this.$('#tModal');
+    box.innerHTML = `<div class="modal">${html}</div>`;
+    box.classList.add('open');
+    box.onclick = e => {
+      if (e.target.closest('[data-close]') || e.target === box) box.classList.remove('open');
+      if (e.target.closest('[data-finish]')) {
+        box.classList.remove('open');
+        this.toast(this.book.finish());
+        this.after();
+        this.summary();
+      }
+      const b = e.target.closest('[data-go]');
+      if (b) location.hash = b.dataset.go;
+    };
+  }
+
+  toast(events) {
+    const box = this.$('#tToasts');
+    for (const e of events) {
+      const d = document.createElement('div');
+      d.className = 'toast ' + (e.k || 'note');
+      d.textContent = e.text;
+      box.appendChild(d);
+      setTimeout(() => d.classList.add('out'), e.k === 'break' || e.k === 'reject' ? 6500 : 4000);
+      setTimeout(() => d.remove(), e.k === 'break' || e.k === 'reject' ? 7000 : 4500);
+    }
+    while (box.children.length > 6) box.firstChild.remove();
+  }
+
+  // ─── drawing ─────────────────────────────────────────────────────────────
+  draw(first = false) {
+    const g = this.g, bk = this.book, i = bk.i, $ = this.$;
+    const list = g.list(bk.d);
+    if (!this.sel || !g.byT.has(this.sel)) this.sel = list.length ? list[0].t : g.raw.stocks[0].t;
+    const st = g.stock(this.sel);
+    const gate = g.gate(i), nf = g.nifty(i), p = g.rules;
+    const nav = bk.nav(), heat = bk.heat();
+
+    $('#tGame').textContent = `Game ${parseInt(g.id.slice(1), 10)}`;
+    $('#tDay').innerHTML = `Day <b>${bk.d + 1}</b>/${g.play} <span class="mute">${g.label(i)}</span>`;
+    $('#tNav').innerHTML = `${inr(nav)} <span class="${cls(nav - p.capital)}">${pct((nav / p.capital - 1) * 100)}</span>`;
+    $('#tCash').textContent = inr(bk.available());
+    $('#tHeat').innerHTML = `<span class="${heat > nav * p.heat_cap_pct / 100 + 1 ? 'down' : ''}">${num(heat / nav * 100, 1)}%</span> / ${num(p.heat_cap_pct, 1)}%`;
+    $('#tSlots').innerHTML = `<span class="${bk.positions().length > p.slots ? 'down' : ''}">${bk.positions().length}</span> / ${p.slots}`;
+    $('#tNifty').innerHTML = `NIFTY <span class="mute">(rb)</span> ${num(nf.v, 1)} <span class="${cls(nf.chg)}">${pct(nf.chg)}</span>`;
+
+    const gap = (gate.c / gate.ma - 1) * 100;
+    const term = $('.term');
+    term.classList.toggle('gate-closed', !gate.hold);
+    term.classList.toggle('buys-off', gate.hold && !gate.buys);
+    $('#pHold').className = 'pill ' + (gate.hold ? 'ok' : 'bad');
+    $('#pHold').textContent = gate.hold ? 'HOLD GATE ✓' : 'HOLD GATE ✗';
+    $('#pBuys').className = 'pill ' + (gate.buys ? 'ok' : 'bad');
+    $('#pBuys').textContent = gate.buys ? 'NEW BUYS ✓' : 'NEW BUYS ✗';
+    $('#gMsg').innerHTML = !gate.hold
+      ? `<b>Midcap closed below its 21-day average.</b> v3 sells everything at this close and buys nothing.`
+      : !gate.buys
+        ? `<b>New buys off:</b> the Super Indicator is not bullish. v3 keeps what it holds and buys nothing new.`
+        : `Midcap above its 21-day average · new buys allowed.`;
+    $('#gIdx').innerHTML = `Midcap ${num(gate.c, 1)} · 21-DMA ${num(gate.ma, 1)} <span class="${cls(gap)}">${pct(gap, 1)}</span>`;
+
+    this.drawPrompts();
+    this.drawQuote(st, i);
+    renderCards($('#tList'), $('#tListHead'), g, bk.d, this.sel, bk);
+    this.chart.overlay = this.overlayFor(this.sel);
+    this.chart.onStopDrag = bk.s.pos[this.sel] && !bk.s.done ? price => this.changeStop(this.sel, price) : null;
+    const pos = bk.s.pos[this.sel];
+    this.chart.render(st, i, { reset: first, showEma: !!pos && pos.phase === 2 });
+    $('#tfBox').querySelectorAll('[data-tf]').forEach(x => x.classList.toggle('on', x.dataset.tf === this.chart.tf));
+    $('#fDay').innerHTML = `Day ${bk.d + 1} of ${g.play}` + (bk.d >= g.play - 1 ? ' · <b>last day</b>' : '') + (bk.s.done ? ' · <b>finished</b>' : '');
+    $('#tNext').textContent = bk.s.done ? 'Report card' : bk.d >= g.play - 1 ? 'Finish game' : 'Next day ▶';
+    this.drawTabs();
+  }
+
+  overlayFor(t) {
+    const bk = this.book, p = bk.s.pos[t], lines = [];
+    if (p) {
+      const ltp = bk.lastClose(t);
+      lines.push({ price: p.avg, color: '#4184f3', title: `BUY ${p.qty.toLocaleString('en-IN')} @ ${px(p.avg)} ${signed((ltp - p.avg) * p.qty, 0)}` });
+      if (p.stop != null) lines.push({ kind: 'stop', price: p.stop, color: '#ef5350', title: `SL ${px(p.stop)} · ${inr(-(p.avg - p.stop) * p.qty)}` });
+      if (p.target != null) lines.push({ price: p.target, color: '#26a69a', title: `TGT ${px(p.target)}` });
+    }
+    for (const o of bk.openOrders().filter(x => x.t === t)) {
+      const price = o.type === 'limit' ? o.limit : o.type === 'slm' ? o.trigger : null;
+      if (price != null) lines.push({ price, color: '#f5a623', style: LineStyle.Dashed, title: `${o.side.toUpperCase()} ${o.type === 'limit' ? 'LMT' : 'SL-M'} #${o.id}` });
+    }
+    return { lines, fills: bk.s.fills.filter(f => f.t === t) };
+  }
+
+  drawPrompts() {
+    const bk = this.book, box = this.$('#tPrompts');
+    if (bk.s.done) { box.innerHTML = ''; return; }
+    const pr = bk.prompts(), ema = this.g.rules.phase2_ema;
+    box.innerHTML = pr.map(x => x.k === 'gate'
+      ? `<div class="prompt red"><span><b>Gate closed:</b> v3 sells all ${bk.positions().length} position${bk.positions().length > 1 ? 's' : ''} at this close.</span>
+          <button class="primary sellall" data-sellall>Sell all at close</button></div>`
+      : `<div class="prompt amber"><span><b>${esc(x.t)}</b> in Phase 2 closed below its ${ema}-day EMA: v3 sells it at this close.</span>
+          <button class="btn" data-show="${esc(x.t)}">Chart</button><button class="primary sellall" data-p2="${esc(x.t)}">Sell at close</button></div>`).join('');
+  }
+
+  drawQuote(st, i) {
+    const has = !Number.isNaN(st.c[i]);
+    let k = i;
+    while (k > 0 && Number.isNaN(st.c[k])) k--;
+    const c = st.c[k], prev = st.prev[k];
+    const fromHi = (c / st.hi52[k] - 1) * 100;
+    const held = this.book.s.pos[st.t];
+    const done = this.book.s.done;
+    this.$('#tQuote').innerHTML = `
+      <span class="sym">${esc(st.t)}</span><span class="mute">${esc(st.sector)}${st.size ? ' · ' + esc(st.size) : ''}</span>
+      <span class="ltp">${px(c)}</span><span class="${cls(c - prev)}">${signed(c - prev)} (${pct((c / prev - 1) * 100)})</span>
+      ${has ? '' : '<span class="warn">no trade today</span>'}
+      <span class="kv">O <b>${px(st.o[k])}</b> H <b>${px(st.h[k])}</b> L <b>${px(st.l[k])}</b></span>
+      <span class="kv">Prev <b>${px(prev)}</b></span>
+      <span class="kv">52W <b>${px(st.hi52[k])}</b> / <b>${px(st.lo52[k])}</b> <span class="${cls(fromHi)}">${pct(fromHi, 1)} from high</span></span>
+      <span class="kv" title="RelVol ${Number.isNaN(st.rv[k]) ? '—' : num(st.rv[k], 1) + '×'}">ATR <b>${px(st.atr[k])}</b> <span class="mute">(${num(st.atr[k] / c * 100, 1)}%)</span></span>
+      <span class="sp"></span>
+      <button class="qbuy" data-qside="buy" ${done ? 'disabled' : ''}>BUY</button>
+      <button class="qsell" data-qside="sell" ${held && !done ? '' : 'disabled'}>SELL</button>`;
+  }
+
+  drawTabs() {
+    const $ = this.$, n = tabCounts(this.book);
+    $('#tTabs').querySelectorAll('[data-tab]').forEach(x => {
+      x.classList.toggle('on', x.dataset.tab === this.tab);
+      const c = n[x.dataset.tab];
+      x.querySelector('i').textContent = c ? ` (${c})` : '';
+      x.classList.toggle('alert', x.dataset.tab === 'brk' && c > 0);
+    });
+    $('#tTabBody').innerHTML = renderTab(this.tab, this.book, this.g);
+  }
+
+  destroy() {
+    document.removeEventListener('keydown', this.onKey);
+    this.chart.destroy();
+  }
+}
+
+const TEMPLATE = `
+<div class="term">
+  <header class="top">
+    <div class="row1">
+      <b id="tGame"></b><span id="tDay"></span>
+      <span class="kv">NAV <b id="tNav"></b></span>
+      <span class="kv">Cash <b id="tCash"></b></span>
+      <span class="kv">Heat <b id="tHeat"></b></span>
+      <span class="kv">Slots <b id="tSlots"></b></span>
+      <span class="kv" id="tNifty"></span>
+      <span class="sp"></span>
+      <button class="icon" id="tHelp" title="How to play">?</button>
+      <div class="menuwrap"><button class="icon" id="tMenu" title="Menu">≡</button>
+        <div class="menu" id="tMenuBox">
+          <button data-go="#games">Games</button><button data-go="#journal">Journal</button><button data-go="#settings">Settings</button><button data-go="#help">How to play</button>
+        </div></div>
+    </div>
+    <div class="gate"><span id="pHold" class="pill"></span><span id="pBuys" class="pill"></span><span id="gMsg"></span>
+      <span class="sp"></span><span id="gIdx" class="mute"></span></div>
+  </header>
+  <section class="left">
+    <div class="quote" id="tQuote"></div>
+    <div class="chartbar">
+      <span class="seg" id="tfBox"><button data-tf="D">1D</button><button data-tf="W">1W</button></span>
+      <span class="seg"><button id="zIn" title="Zoom in (+)">+</button><button id="zOut" title="Zoom out (−)">−</button><button id="zFit" title="Show all (F)">Fit</button></span>
+      <span class="mute small">drag to scroll · wheel or pinch to zoom · drag the red stop line to move it · red shading = Midcap below its 21-day average</span>
+    </div>
+    <div class="chartwrap"><div id="tChart"></div><div class="legend" id="tLegend"></div></div>
+    <div id="tPrompts" class="prompts"></div>
+    <div class="tabs" id="tTabs">
+      <div class="tabbar"><button data-tab="pos">Positions<i></i></button><button data-tab="ord">Orders<i></i></button><button data-tab="log">Trade log<i></i></button><button data-tab="brk">Rule breaks<i></i></button></div>
+      <div class="tabbody" id="tTabBody"></div>
+    </div>
+  </section>
+  <aside class="right"><div class="listhead" id="tListHead"></div><div class="cards" id="tList"></div><div class="ticket" id="tTicket"></div></aside>
+  <footer class="foot"><span id="fDay"></span><span class="sp"></span><span class="mute small">→ next day · B buy · S sell</span>
+    <button class="primary" id="tNext">Next day ▶</button></footer>
+  <div class="toasts" id="tToasts"></div>
+  <div class="overlay" id="tModal"></div>
+</div>`;

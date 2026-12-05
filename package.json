@@ -1,0 +1,9 @@
+{
+  "name": "trade-sim",
+  "private": true,
+  "type": "module",
+  "description": "Static site; no packages. package.json only marks the js/ files as modules for Node's test runner.",
+  "scripts": {
+    "test": "node --test tests/js/*.test.mjs"
+  }
+}
