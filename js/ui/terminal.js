@@ -8,6 +8,20 @@ import { NOTES } from '../rules.js';
 import { store } from '../store.js';
 import { px, inr, pct, num, cls, esc, signed } from '../fmt.js';
 import { listCounts, WEEK } from '../sectors.js';
+import { levelWords } from '../sizing.js';
+
+// Parts of the screen the View menu can hide: setting → [label, note]
+const VIEW = {
+  showStats: ['Heat, size, slots, NIFTY', 'in the top bar'],
+  showGate: ['Gate bar', 'comes back by itself when a gate shuts'],
+  showSec: ['Sector strip', ''],
+  showQuote: ['Quote line', 'price, change, volume'],
+  showHint: ['Chart tips', ''],
+  showVol: ['Volume pane', ''],
+  showIdx: ['Midcap pane', ''],
+  panelOn: ['Positions panel', 'positions, orders, log'],
+  showList: ['Stock list', 'the order ticket still opens'],
+};
 
 const SEC_TOP = 5;
 const promptKey = x => (x.k === 'gate' ? 'gate' : x.t);
@@ -105,6 +119,20 @@ export class Terminal {
       else location.hash = b.dataset.go;
     };
     $('#tHelp').onclick = () => (location.hash = '#help');
+    // View: hide or show parts of the screen (kept per device)
+    $('#tView').onclick = () => { $('#tViewBox').classList.toggle('open'); this.drawViewMenu(); };
+    $('#tViewBox').onclick = e => {
+      const r = e.target.closest('[data-view]');
+      if (r) { this.setView(r.dataset.view, !this.view()[r.dataset.view]); return this.drawViewMenu(); }
+      if (e.target.closest('[data-viewall]')) { for (const k of Object.keys(VIEW)) this.setView(k, true); this.drawViewMenu(); }
+    };
+    // the small × / ▸ on a panel hides it; the slim List tab brings the list back
+    $('.term').addEventListener('click', e => {
+      const h = e.target.closest('[data-hide]');
+      if (!h) return;
+      e.stopPropagation();
+      this.setView(h.dataset.hide, h.dataset.show === '1');
+    }, true);
     this.onKey = e => {
       if (e.target.closest && e.target.closest('input,textarea,select')) return;
       if (e.key === 'ArrowRight') { e.preventDefault(); this.next(); }
@@ -113,7 +141,7 @@ export class Terminal {
       else if (e.key === 'f' || e.key === 'F') this.chart.fit();
       else if (e.key === 'b' || e.key === 'B') this.openTicket(this.sel, 'buy');
       else if ((e.key === 's' || e.key === 'S') && this.book.s.pos[this.sel]) this.openTicket(this.sel, 'sell');
-      else if (e.key === 'Escape') { this.$('#tMenuBox').classList.remove('open'); this.closeTicket(); }
+      else if (e.key === 'Escape') { this.$('#tMenuBox').classList.remove('open'); this.$('#tViewBox').classList.remove('open'); this.closeTicket(); }
     };
     document.addEventListener('keydown', this.onKey);
   }
@@ -122,8 +150,22 @@ export class Terminal {
   // bottom panel folded so the chart gets the room.
   view() {
     const s = store.settings();
-    return { showVol: s.showVol !== false, showIdx: s.showIdx !== false,
-             panel: s.panel || (innerHeight < 700 ? 'closed' : 'open') };
+    const v = { panel: s.panel || (innerHeight < 700 ? 'closed' : 'open') };
+    for (const k of Object.keys(VIEW)) v[k] = k === 'panelOn' ? v.panel !== 'closed' : s[k] !== false;
+    return v;
+  }
+
+  setView(k, on) {
+    if (k === 'panelOn') store.setSetting('panel', on ? 'open' : 'closed');
+    else store.setSetting(k, on);
+    this.applyView();
+  }
+
+  drawViewMenu() {
+    const v = this.view();
+    this.$('#tViewBox').innerHTML = `<div class="vh">Show on screen</div>` + Object.entries(VIEW).map(([k, [label, note]]) =>
+      `<button data-view="${k}" class="${v[k] ? 'on' : ''}"><span class="ck">${v[k] ? '✓' : ''}</span>${label}${note ? `<small>${note}</small>` : ''}</button>`).join('')
+      + `<button data-viewall class="all">Show everything</button>`;
   }
 
   applyView() {
@@ -132,6 +174,14 @@ export class Terminal {
     $('#paneBox [data-pane="vol"]').classList.toggle('on', v.showVol);
     $('#paneBox [data-pane="idx"]').classList.toggle('on', v.showIdx);
     $('#tTabs').classList.toggle('folded', v.panel === 'closed');
+    const term = $('.term');
+    term.classList.toggle('hide-gate', !v.showGate);
+    term.classList.toggle('hide-sec', !v.showSec);
+    term.classList.toggle('hide-quote', !v.showQuote);
+    term.classList.toggle('hide-hint', !v.showHint);
+    term.classList.toggle('hide-list', !v.showList);
+    term.classList.toggle('hide-stats', !v.showStats);
+    if ($('#tViewBox').classList.contains('open')) this.drawViewMenu();
     $('#tFold').textContent = v.panel === 'closed' ? '▴ Show' : '▾ Hide';
     $('#tFold').title = v.panel === 'closed' ? 'Show the positions panel' : 'Hide this panel to give the chart more room';
   }
@@ -279,7 +329,12 @@ export class Terminal {
     $('#tDay').innerHTML = `Day <b>${bk.d + 1}</b>/${g.play} <span class="mute">${g.label(i)}</span>`;
     $('#tNav').innerHTML = `${inr(nav)} <span class="${cls(nav - p.capital)}">${pct((nav / p.capital - 1) * 100)}</span>`;
     $('#tCash').textContent = inr(bk.available());
-    $('#tHeat').innerHTML = `<span class="${heat > nav * p.heat_cap_pct / 100 + 1 ? 'down' : ''}">${num(heat / nav * 100, 1)}%</span> / ${num(p.heat_cap_pct, 1)}%`;
+    const lv = bk.level(), lw = levelWords(lv);
+    $('#tHeat').innerHTML = `<span class="${heat > lv.heatCap + 1 ? 'down' : ''}">${num(heat / lv.base * 100, 1)}%</span> / ${num(p.heat_cap_pct, 1)}%`;
+    const sz = $('#tSize');
+    sz.innerHTML = `<span class="${lv.mult < 0.999 ? 'warn' : ''}">${lw.name}</span> <span class="mute">${num(p.risk_pct * lv.mult, 2)}%</span>`;
+    sz.parentElement.title = `v3's size today: each new trade risks ${num(p.risk_pct * lv.mult, 2)}% of capital (${inr(lv.base)}: start capital plus closed results).`
+      + (lw.why.length ? ` Smaller because ${lw.why.join('; ')}.` : ' Full size: no recent losses pulling it down.');
     $('#tSlots').innerHTML = `<span class="${bk.positions().length > p.slots ? 'down' : ''}">${bk.positions().length}</span> / ${p.slots}`;
     $('#tNifty').innerHTML = `NIFTY <span class="mute">(rb)</span> ${num(nf.v, 1)} <span class="${cls(nf.chg)}">${pct(nf.chg)}</span>`;
 
@@ -335,7 +390,8 @@ export class Terminal {
     const top = all.slice(0, SEC_TOP);
     box.innerHTML = `<span class="lab">TOP SECTORS</span>` + top.map(r =>
       `<span class="sec"><b>${r.rank}</b> ${esc(r.g)}${move(r.chg)}</span>`).join('') +
-      `<span class="sp"></span><button class="link" data-secall>All ${all.length} ▸</button>`;
+      `<span class="sp"></span><button class="link" data-secall>All ${all.length} ▸</button>` +
+      `<button class="x" data-hide="showSec" title="Hide the sector strip (View menu brings it back)">×</button>`;
   }
 
   sectorTable() {
@@ -437,18 +493,24 @@ const TEMPLATE = `
       <b id="tGame"></b><span id="tDay"></span>
       <span class="kv">NAV <b id="tNav"></b></span>
       <span class="kv">Cash <b id="tCash"></b></span>
-      <span class="kv">Heat <b id="tHeat"></b></span>
-      <span class="kv">Slots <b id="tSlots"></b></span>
-      <span class="kv" id="tNifty"></span>
+      <span class="kv st">Heat <b id="tHeat"></b></span>
+      <span class="kv st">Size <b id="tSize"></b></span>
+      <span class="kv st">Slots <b id="tSlots"></b></span>
+      <span class="kv st" id="tNifty"></span>
       <span class="sp"></span>
+      <span class="ticons">
+      <div class="menuwrap"><button class="icon" id="tView" title="Show or hide parts of the screen">◫</button>
+        <div class="menu view" id="tViewBox"></div></div>
       <button class="icon" id="tHelp" title="How to play">?</button>
       <div class="menuwrap"><button class="icon" id="tMenu" title="Menu">≡</button>
         <div class="menu" id="tMenuBox">
           <button data-go="#games">Games</button><button data-go="#journal">Journal</button><button data-go="#settings">Settings</button><button data-go="#help">How to play</button>
         </div></div>
+      </span>
     </div>
     <div class="gate"><span id="pHold" class="pill"></span><span id="pBuys" class="pill"></span><span id="gMsg"></span>
-      <span class="sp"></span><span id="gIdx" class="mute"></span></div>
+      <span class="sp"></span><span id="gIdx" class="mute"></span>
+      <button class="x" data-hide="showGate" title="Hide this bar while the gates are open (it comes back when one shuts)">×</button></div>
     <div class="secbar" id="tSec" title="Sector strength vs the Midcap · tap for all sectors"></div>
   </header>
   <section class="left">
@@ -468,7 +530,10 @@ const TEMPLATE = `
       <div class="tabbody" id="tTabBody"></div>
     </div>
   </section>
-  <aside class="right"><div class="listhead" id="tListHead"></div><div class="cards" id="tList"></div><div class="ticket" id="tTicket"></div></aside>
+  <aside class="right"><div class="lhwrap"><div class="listhead" id="tListHead"></div><button class="icon lfold" data-hide="showList" title="Hide the list to give the chart more room">▸</button></div>
+    <div class="cards" id="tList"></div>
+    <button class="listtab" data-hide="showList" data-show="1" title="Show v3's list">◂ <span>LIST</span></button>
+    <div class="ticket" id="tTicket"></div></aside>
   <footer class="foot"><span id="fDay"></span><span class="sp"></span><span class="mute small">→ next day · B buy · S sell</span>
     <button class="primary" id="tNext">Next day ▶</button></footer>
   <div class="toasts" id="tToasts"></div>

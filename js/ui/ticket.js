@@ -1,6 +1,7 @@
 // Order ticket: slides over the list. Buy (blue) and Sell (orange), like Kite.
 import { charges, typeName } from '../engine.js';
 import { BREAK, v3Qty } from '../rules.js';
+import { levelWords } from '../sizing.js';
 import { px, inr, num, esc } from '../fmt.js';
 
 const TYPES = [['close', 'At close'], ['market', 'Market'], ['limit', 'Limit'], ['slm', 'SL-M']];
@@ -18,7 +19,7 @@ export class Ticket {
     const b = this.book, ltp = b.lastClose(t), sg = b.suggest(t);
     const p = b.s.pos[t];
     this.f = { t, side, type: 'close', limit: ltp, trigger: Math.round(ltp * 1.01 / this.g.tick) * this.g.tick,
-               stop: sg.stop, target: '', risk: this.g.rules.risk_pct, qty: sg.qty, qtyTyped: false, valid: 'gtc',
+               stop: sg.stop, target: '', risk: Math.round(this.g.rules.risk_pct * this.book.level().mult * 1000) / 1000, qty: sg.qty, qtyTyped: false, valid: 'gtc',
                sellQty: p ? p.qty : 0, sellType: 'close' };
     this.f.trigger = Math.round(this.f.trigger * 100) / 100;
     this.el.classList.add('open');
@@ -35,8 +36,9 @@ export class Ticket {
 
   autoQty() {
     const f = this.f, b = this.book, ref = this.ref(), stop = +f.stop;
-    const rules = { ...this.g.rules, risk_pct: +f.risk || 0 };
-    return v3Qty(rules, b.nav(), b.heat(), b.available() / (f.type === 'market' ? 1.02 : 1), ref, stop);
+    const lv = b.level();
+    return v3Qty({ risk: lv.base * (+f.risk || 0) / 100, heatCap: lv.heatCap }, b.heat(),
+                 b.available() / (f.type === 'market' ? 1.02 : 1), ref, stop);
   }
 
   render() {
@@ -57,7 +59,7 @@ export class Ticket {
 
   buyBody(ltp, sg) {
     const f = this.f, b = this.book, ref = this.ref(), stop = +f.stop, qty = +f.qty || 0;
-    const per = ref - stop, risk = qty * per, nav = b.nav();
+    const per = ref - stop, risk = qty * per, lv = b.level(), base = lv.base;
     const value = qty * ref, ch = charges('buy', value, b.s.model).total;
     const heatAfter = b.heat() + Math.max(0, risk);
     const p = this.g.rules;
@@ -82,8 +84,10 @@ export class Ticket {
         <tr><td>Charges (est.)</td><td>${inr(ch, 2)}</td></tr>
         <tr><td>Cash available</td><td>${inr(b.available())}</td></tr>
       </table>
-      <div class="tk-risk">Risk <b class="${lvl(risk, nav * p.risk_pct / 100)}">${inr(risk)} (${num(risk / nav * 100, 2)}%)</b>
-        · Heat after <b class="${lvl(heatAfter, nav * p.heat_cap_pct / 100)}">${num(heatAfter / nav * 100, 2)}% / ${num(p.heat_cap_pct, 1)}%</b></div>
+      <div class="tk-risk">Risk <b class="${lvl(risk, lv.risk)}">${inr(risk)} (${num(risk / base * 100, 2)}%)</b>
+        <span class="mute">v3 today ${num(lv.risk / base * 100, 2)}%${lv.mult < 0.999 ? ` (${levelWords(lv).name})` : ''}</span>
+        · Heat after <b class="${lvl(heatAfter, lv.heatCap)}">${num(heatAfter / base * 100, 2)}% / ${num(p.heat_cap_pct, 1)}%</b></div>
+      <div class="mute small">% of v3's capital base: start capital plus closed results, open profit not counted.</div>
       ${warns.length ? `<ul class="tk-warn">${warns.join('')}</ul><div class="mute small">You can still place it; each one is logged as a rule break.</div>` : ''}
       <div class="tk-go"><button class="primary buy-go" data-go ${valid ? '' : 'disabled'}>${label}</button></div>
     </div>`;

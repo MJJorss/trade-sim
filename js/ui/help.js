@@ -8,10 +8,24 @@ const HOW = [
     so you cannot know which period it is. Every day your system (v3) shows the stocks it would buy. You pick,
     size and protect your trades, and at the end you see how you did against v3's own book on the same days.`],
   ['Reading the screen',
-   `<b>Top bar:</b> game, day, your NAV, cash, heat (total risk to your stops) and slots used, plus the two gates.
+   `<b>Top bar:</b> game, day, your NAV, cash, heat (the risk you took at entry on open trades), v3's size level today
+    and slots used, plus the two gates.
     <b>Main chart:</b> the selected stock with its 20, 50, 150 and 200-day averages and relative volume (volume as a
     multiple of its 50-day average). <b>Midcap strip</b> under it: the Midcap index candles with its 21-day average.
     <b>Vol</b> and <b>Midcap</b> buttons hide those panes to give the stock more room. <b>Right column:</b> today's list. <b>Tabs</b> at the bottom: positions, orders, trade log and rule breaks.`],
+  ['Making room',
+   `The <b>◫</b> button in the top bar lists every part of the screen you can hide: the top-bar figures, gate bar,
+    sector strip, quote line, chart tips, the Volume and Midcap panes, the positions panel and the stock list.
+    Many panels also have their own <b>×</b> or <b>▸</b>. A hidden list folds into a slim <b>LIST</b> tab at the right
+    (the order ticket still opens over it). A hidden gate bar comes back by itself on a day a gate shuts.
+    <b>Show everything</b> in the menu puts it all back. Choices are kept on this device.`],
+  ['Size level',
+   `v3 sizes smaller after losses, and the game sizes "v3 size" the same way. Size is measured against
+    <b>capital</b>: start capital plus closed results, with open profit left out. When capital drops below its own
+    recent average v3 steps down in size at once; it steps back up one level at a time, only after capital has held
+    above the line for a few days. A sharp fall in the whole book over the last few days sizes that day's buys one
+    level smaller still, and a deep fall from the best capital so far cuts size again until a new high.
+    The top bar shows today's level; hover it to see why. Your rules below give the exact figures.`],
   ['The two gates and the red shading',
    `<b>Hold gate:</b> the Midcap index must close above its 21-day average. On a day it closes below, the day is
     shaded red on the Midcap strip and in the stock chart, the gate bar turns red, and v3 sells everything at that
@@ -26,7 +40,7 @@ const HOW = [
     midcap index, so the gate verdict and its average always agree with the chart.`],
   ['Picking from the list',
    `The cards are in v3's order. Each shows a mini chart, sector and its strength rank, size class, RS tier, RS strength, v3's stop
-    distance and the size v3 would buy given your NAV and open risk right now. Tap a card to open it in the main
+    distance and the size v3 would buy given your capital, today's size level and your open risk. Tap a card to open it in the main
     chart. <b>Buy</b> opens an order ticket filled in with v3's size and stop; you can change both.
     "+N more" means v3 had more names that day than the 12 shown.`],
   ['How a day works',

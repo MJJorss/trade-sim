@@ -28,15 +28,22 @@ export function stopPct(game, t, i) {
   return Math.min(p.stop_cap_pct, Math.max(p.stop_floor_pct, p.stop_atr_mult * atr / c * 100));
 }
 
-// Shares v3 would buy: risk % of NAV over (entry − stop), cut so heat stays inside the cap and cash covers it.
-export function v3Qty(rules, nav, heat, cash, entry, stop, costPct = 0.0015) {
-  const per = entry - stop;
-  if (!(per > 0) || !(entry > 0)) return 0;
-  const budget = Math.min(nav * rules.risk_pct / 100, Math.max(0, nav * rules.heat_cap_pct / 100 - heat));
-  return Math.max(0, Math.min(Math.floor(budget / per), Math.floor(cash / (entry * (1 + costPct)))));
+// Shares v3 would buy. lim = the book's level(): v3's risk per trade today (its capital base × risk % ×
+// the size level) and its heat cap. Risk over (entry − stop), cut so heat stays inside the cap, as the
+// engine does; then cut again so cash covers it (v3's research book does not check cash; a broker does).
+export function v3Qty(lim, heat, cash, entry, stop, costPct = 0.0015) {
+  return Math.max(0, Math.min(v3RiskQty(lim, heat, entry, stop), Math.floor(cash / (entry * (1 + costPct)))));
 }
 
-// Breaks for a buy that fills. ctx: { rules, gate (state the buyer saw), onList, held, nav, heatBefore,
+export function v3RiskQty(lim, heat, entry, stop) {
+  const per = entry - stop;
+  if (!(per > 0) || !(entry > 0)) return 0;
+  const room = lim.heatCap - heat;
+  if (room <= 0) return 0;
+  return Math.max(0, Math.floor(Math.min(lim.risk, room) / per));
+}
+
+// Breaks for a buy that fills. ctx: { rules, gate (state the buyer saw), onList, held, nav, base, riskCap, heatCap, heatBefore,
 // qty, ref (the price the order was placed at), stop, posCount (before), sector, sectorCount (before) }
 export function buyBreaks(ctx) {
   const p = ctx.rules, out = [];
@@ -47,10 +54,13 @@ export function buyBreaks(ctx) {
   const per = ctx.ref - ctx.stop;
   const risk = ctx.qty * per;
   const tol = Math.max(per, 0);                                     // one share of rounding allowed
-  const riskCap = ctx.nav * p.risk_pct / 100, heatCap = ctx.nav * p.heat_cap_pct / 100;
-  if (risk > riskCap + tol) out.push(['size', `Risk ${(risk / ctx.nav * 100).toFixed(2)}% of NAV, v3 risks ${p.risk_pct}%`]);
+  // v3's limits that day (orders saved before the size level fall back to NAV at full size)
+  const base = ctx.base ?? ctx.nav;
+  const riskCap = ctx.riskCap ?? ctx.nav * p.risk_pct / 100, heatCap = ctx.heatCap ?? ctx.nav * p.heat_cap_pct / 100;
+  const pc = x => (x / base * 100).toFixed(2);
+  if (risk > riskCap + tol) out.push(['size', `Risk ${pc(risk)}% of capital, v3 risked ${pc(riskCap)}% that day`]);
   else if (ctx.heatBefore + risk > heatCap + tol) {
-    out.push(['size', `Heat ${((ctx.heatBefore + risk) / ctx.nav * 100).toFixed(2)}% after the buy, cap ${p.heat_cap_pct}%`]);
+    out.push(['size', `Heat ${pc(ctx.heatBefore + risk)}% after the buy, cap ${p.heat_cap_pct}%`]);
   }
   if (!ctx.held && ctx.posCount + 1 > p.slots) out.push(['slots', `${ctx.posCount + 1} positions, v3 holds at most ${p.slots}`]);
   if (!ctx.held && !NO_SECTOR.has(ctx.sector) && ctx.sectorCount + 1 > p.sector_cap) {

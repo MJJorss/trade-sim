@@ -6,6 +6,7 @@
 // inside a bar: entry and stop in one bar → stopped out; stop and target in one bar → the stop wins;
 // a locked bar (O = H = L = C) fills nothing.
 import { buyBreaks, stopPct, v3Qty, BREAK, NOTES, countsForSector } from './rules.js';
+import { sizeLevel } from './sizing.js';
 
 // Equity delivery, zero-brokerage broker (Zerodha's charges page, checked 5 Dec 2026).
 // STT is rounded to the rupee per fill, as on a contract note; the rest to the paisa.
@@ -33,6 +34,7 @@ export function newState(game, opts = {}) {
   return {
     v: 1, i: game.lead + (opts.day || 0), cash: game.rules.capital, model: opts.model || 'itemised',
     seq: 0, orders: [], pos: {}, trades: [], breaks: [], fills: [], nav: {}, dp: {}, checked: -1, done: false,
+    rk: { tier: 0, snaps: [] },          // v3's size level: the step carried over, one [base, equity] per closed day
   };
 }
 
@@ -41,6 +43,7 @@ export class Book {
     this.g = game;
     this.s = state || newState(game);
     this.s.nav[this.s.i] ??= this.nav();
+    this.s.rk ??= { tier: 0, snaps: [] };   // games saved before the size level start it from here
   }
 
   // ─── reading the book ────────────────────────────────────────────────────
@@ -63,7 +66,39 @@ export class Book {
     if (p.stop == null) return p.qty * p.avg * this.g.rules.stop_cap_pct / 100;
     return Math.max(0, p.qty * (p.avg - p.stop));
   }
-  heat() { return this.positions().reduce((a, p) => a + this.posRisk(p), 0); }
+  // v3's heat: each open position's risk at entry (quantity × entry − first stop), kept until it is sold,
+  // Phase 2 included. posRisk above is the risk to the current stop, shown per position.
+  posRisk0(p) {
+    if (p.stop0 == null) return p.qty * p.avg * this.g.rules.stop_cap_pct / 100;
+    return Math.max(0, p.qty * (p.avg - p.stop0));
+  }
+  heat() { return this.positions().reduce((a, p) => a + this.posRisk0(p), 0); }
+  // v3's sizing base: start capital plus closed results, never open profit. Summed from the results
+  // themselves (not from cash), so a buy never moves it, and with v3's own arithmetic: the results
+  // added up in order, unrounded, then added to capital. That matters because v3's first size step
+  // reacts to any dip below its recent average, even float noise after a quiet stretch.
+  // A part-sold position counts what its sales made.
+  base() {
+    let realised = 0;
+    for (const t of this.s.trades) realised += t.net;
+    for (const p of this.positions()) {
+      const tr = p.trade;
+      if (tr.sellQty > 0) realised += tr.sellVal - tr.sellQty * tr.buyVal / tr.buyQty - tr.charges;
+    }
+    return this.g.rules.capital + realised;
+  }
+  snapToday(i = this.s.i) {
+    const b = this.base();
+    return [b, b + this.positions().reduce((a, p) => a + (this.lastClose(p.t, i) - p.avg) * p.qty, 0)];
+  }
+  // today's size level (full or a cut size) and what it allows: v3's risk per trade and heat cap
+  level() {
+    const base = this.base();
+    const rk = this.s.rk, tier = rk.cur && rk.cur.i === this.s.i ? rk.cur.tier : rk.tier;
+    const lv = sizeLevel(this.g.rules.sizing, [...rk.snaps, this.snapToday()], base, tier);
+    const p = this.g.rules;
+    return { ...lv, base, risk: base * p.risk_pct / 100 * lv.mult, heatCap: base * p.heat_cap_pct / 100 };
+  }
   blocked() { return this.s.orders.filter(o => o.status === 'open' && o.side === 'buy').reduce((a, o) => a + o.block, 0); }
   available() { return r2(this.s.cash - this.blocked()); }
   sectorCount(sector) { return this.positions().filter(p => p.sector === sector).length; }
@@ -74,7 +109,7 @@ export class Book {
   suggest(t, entry = this.lastClose(t)) {
     const sp = stopPct(this.g, t, this.s.i);
     const stop = r2(Math.round(entry * (1 - sp / 100) / this.g.tick) * this.g.tick);
-    const qty = v3Qty(this.g.rules, this.nav(), this.heat(), this.available(), entry, stop);
+    const qty = v3Qty(this.level(), this.heat(), this.available(), entry, stop);
     return { stop, stopPct: sp, qty };
   }
 
@@ -104,7 +139,7 @@ export class Book {
         return this.reject(order, `Not enough cash: needs ${Math.ceil(need).toLocaleString('en-IN')}, available ${Math.floor(this.available()).toLocaleString('en-IN')}`, ev);
       }
       // rule checks use the price the order was placed at; kept for the fill
-      order.chk = { nav: this.nav(), heat: this.heat(), onList: this.onList(o.t, i) };
+      order.chk = this.check(o.t, i);
       order.block = order.type === 'close' ? 0 : r2(need);
     } else {
       const p = s.pos[o.t];
@@ -165,9 +200,17 @@ export class Book {
   // The breaks a buy would log if it filled now at `ref` (for the order ticket's warnings)
   previewBuy(t, qty, ref, stop) {
     const st = this.st(t);
-    return buyBreaks({ rules: this.g.rules, gate: this.g.gate(this.s.i), onList: this.onList(t, this.s.i), held: !!this.s.pos[t],
-                       nav: this.nav(), heatBefore: this.heat(), qty, ref, stop, posCount: this.positions().length,
+    const c = this.check(t, this.s.i);
+    return buyBreaks({ rules: this.g.rules, gate: this.g.gate(this.s.i), onList: c.onList, held: !!this.s.pos[t],
+                       nav: c.nav, base: c.base, riskCap: c.riskCap, heatCap: c.heatCap, heatBefore: c.heat, qty, ref, stop,
+                       posCount: this.positions().length,
                        sector: st.sector, sectorCount: countsForSector(st.sector) ? this.sectorCount(st.sector) : 0 });
+  }
+
+  // What a buy is checked against: v3's limits as they stood when the order went in
+  check(t, i) {
+    const lv = this.level();
+    return { nav: this.nav(), heat: this.heat(), onList: this.onList(t, i), base: lv.base, riskCap: lv.risk, heatCap: lv.heatCap };
   }
 
   // What v3 would do at this close: sell everything (gate closed) and Phase 2 exits
@@ -200,14 +243,18 @@ export class Book {
     }
     const held = !!s.pos[t];
     const st = this.st(t);
-    const chk = order.chk || { nav: this.nav(), heat: this.heat(), onList: this.onList(t, i) };
-    const found = buyBreaks({ rules, gate: this.g.gate(gateI), onList: chk.onList, held, nav: chk.nav, heatBefore: chk.heat,
+    const chk = order.chk || this.check(t, i);
+    const found = buyBreaks({ rules, gate: this.g.gate(gateI), onList: chk.onList, held, nav: chk.nav, base: chk.base,
+                              riskCap: chk.riskCap, heatCap: chk.heatCap, heatBefore: chk.heat,
                               qty: order.qty, ref: order.ref ?? px, stop: order.stop, posCount: this.positions().length,
                               sector: st.sector, sectorCount: countsForSector(st.sector) ? this.sectorCount(st.sector) : 0 });
     s.cash = r2(s.cash - value - ch.total);
     Object.assign(order, { status: 'filled', fillI: i, fillPx: px, charges: ch.total, doneI: i, block: 0 });
     let p = s.pos[t];
     if (!p) {
+      // v3 carries the sized step from one new position to the next, within the day too: while the
+      // loss breaker is on, each further buy that day sizes one step smaller
+      s.rk.cur = { i, tier: this.level().next };
       p = s.pos[t] = { t, sector: st.sector, qty: 0, avg: 0, entry: px, entryI: i, stop: order.stop, stop0: order.stop,
                        target: order.target, hi: px, phase: 1, stopId: ++s.seq, targetId: order.target != null ? ++s.seq : null,
                        trade: { id: ++s.seq, t, entryI: i, buyQty: 0, buyVal: 0, sellQty: 0, sellVal: 0, charges: 0,
@@ -226,9 +273,9 @@ export class Book {
     s.fills.push({ i, t, side: 'buy', qty: order.qty, px, charges: ch.total, lines: ch.lines, order: order.id, why: typeName(order) });
     ev.push({ k: 'fill', t, text: `Bought ${fmtQ(order.qty)} ${t} at ${px.toFixed(2)} (${typeName(order)})` });
     for (const [rule, detail] of found) this.addBreak(rule, t, detail, p, ev, i);
-    const risk = order.qty * (px - order.stop), cap = chk.nav * rules.risk_pct / 100;
+    const risk = order.qty * (px - order.stop), cap = chk.riskCap ?? chk.nav * rules.risk_pct / 100, per = chk.base ?? chk.nav;
     if (!found.some(f => f[0] === 'size') && order.ref != null && px > order.ref && risk > cap + (px - order.stop)) {
-      this.addBreak('gap_risk', t, `Filled at ${px.toFixed(2)} above ${order.ref.toFixed(2)}: risk ${(risk / chk.nav * 100).toFixed(2)}% of NAV`, p, ev, i);
+      this.addBreak('gap_risk', t, `Filled at ${px.toFixed(2)} above ${order.ref.toFixed(2)}: risk ${(risk / per * 100).toFixed(2)}% of capital`, p, ev, i);
     }
     return true;
   }
@@ -329,6 +376,11 @@ export class Book {
     const s = this.s, i = s.i;
     if (s.checked >= i) return;
     s.checked = i;
+    // v3's size level moves on at each close: today's [base, equity] joins the record, and the step
+    // carried to tomorrow is the daily check, or on a day with a new position the last one's sized step
+    const lv = this.level();
+    s.rk.snaps.push(this.snapToday());
+    s.rk.tier = s.rk.cur && s.rk.cur.i === i ? s.rk.cur.tier : lv.tier;
     const gate = this.g.gate(i);
     // Each is logged once: held_gate once per closed-gate stretch (not on the day bought, which the
     // buy's own break covers), missed_p2 once per position.
