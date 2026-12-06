@@ -97,8 +97,10 @@ export function summarize(game, state, rv) {
 
 // All finished games together. `games` is the saved-games map; only finished games with a result count.
 export function journal(games) {
+  // keys: a game id (its current play) or `id-n` (past play n); plays of one game sit together, in order
+  const order = k => [k.slice(0, 4), /-\d+$/.test(k) ? +k.slice(5) : Infinity];
   const done = Object.entries(games).filter(([, g]) => g.status === 'done' && g.result && g.book)
-    .sort(([a], [b]) => (a < b ? -1 : 1));
+    .sort(([a], [b]) => { const [x, i] = order(a), [y, j] = order(b); return x < y ? -1 : x > y ? 1 : i - j; });
   const trades = done.flatMap(([, g]) => g.book.trades);
   const clean = trades.filter(t => !t.breaks.length), dirty = trades.filter(t => t.breaks.length);
   const mean = a => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : NaN);
@@ -117,17 +119,17 @@ export function journal(games) {
 // names leave the app, and only because you asked for the file.
 export function tradebookCSV(items, breakLabel = r => r) {
   const head = ['game', 'period_start', 'period_end', 'game_ticker', 'symbol', 'name', 'entry_day', 'exit_day', 'qty',
-                'entry_game', 'exit_game', 'entry_real', 'exit_real', 'gross_inr', 'charges_inr', 'net_inr', 'r', 'exit_reason', 'rule_breaks'];
+                'entry_game', 'exit_game', 'entry_real', 'exit_real', 'gross_inr', 'charges_inr', 'net_inr', 'r', 'exit_reason', 'rule_breaks', 'play'];
   const lines = [head.join(',')];
   const day = (i, lead) => { const k = i - (lead - 1); return 'D' + (k > 0 ? '+' : k < 0 ? '-' : '') + Math.abs(k); };
-  for (const { id, state, rv, lead } of items) {
+  for (const { id, state, rv, lead, play } of items) {
     const by = new Map(rv.stocks.map(s => [s.t, s]));
     for (const t of state.trades) {
       const s = by.get(t.t) || { symbol: '', name: '', scale: NaN };
       lines.push([parseInt(id.slice(1), 10), rv.dates.start, rv.dates.end, t.t, s.symbol, s.name, day(t.entryI, lead), day(t.exitI, lead),
                   t.buyQty ?? t.qty, t.avg.toFixed(2), t.exit.toFixed(2), (t.avg / s.scale).toFixed(2), (t.exit / s.scale).toFixed(2),
                   t.gross.toFixed(2), t.charges.toFixed(2), t.net.toFixed(2), t.r == null ? '' : t.r.toFixed(2), t.why,
-                  [...new Set(t.breaks)].map(breakLabel).join('; ')].map(csvCell).join(','));
+                  [...new Set(t.breaks)].map(breakLabel).join('; '), play ?? 1].map(csvCell).join(','));
     }
   }
   return lines.join('\r\n') + '\r\n';

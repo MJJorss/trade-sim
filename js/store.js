@@ -13,6 +13,33 @@ export function makeStore(ls = null) {
     save(s) { L().setItem(KEY, JSON.stringify(s)); },
     game(id) { return this.all().games[id] || null; },
     setGame(id, g) { const s = this.all(); s.games[id] = g; this.save(s); },
+
+    // Past plays of a game, kept when it is played again: history['g002-1'] is game 2's first play.
+    // A key is either a game id (the current play) or `id-n` (play n, finished and put away).
+    played(key) { const s = this.all(); return (isPast(key) ? (s.history || {})[key] : s.games[key]) || null; },
+    setPlayed(key, g) {
+      const s = this.all();
+      if (isPast(key)) (s.history ||= {})[key] = g; else s.games[key] = g;
+      this.save(s);
+    },
+    pastPlays(id) { return Object.keys(this.all().history || {}).filter(k => k.startsWith(id + '-')).length; },
+    // Every finished play, current and past, keyed as above
+    finished() {
+      const s = this.all(), out = {};
+      for (const [k, g] of Object.entries(s.history || {})) out[k] = g;
+      for (const [k, g] of Object.entries(s.games)) if (g.status === 'done') out[k] = g;
+      return out;
+    },
+    // Puts a finished game away in the history and clears it, so it starts again from day 1.
+    playAgain(id, now = new Date()) {
+      const s = this.all(), g = s.games[id];
+      if (!g || g.status !== 'done') return false;
+      const n = Object.keys(s.history || {}).filter(k => k.startsWith(id + '-')).length + 1;
+      (s.history ||= {})[`${id}-${n}`] = { ...g, play: n, putAway: now.toISOString() };
+      delete s.games[id];
+      this.save(s);
+      return true;
+    },
     flag(name) { return !!this.all()[name]; },
     setFlag(name, v = true) { const s = this.all(); s[name] = v; this.save(s); },
     settings() { return { ...DEFAULTS, ...(this.all().settings || {}) }; },
@@ -33,8 +60,12 @@ export function makeStore(ls = null) {
       for (const [id, g] of Object.entries(games)) {
         if (!/^g\d{3}$/.test(id) || !g || typeof g !== 'object') return { ok: false, why: `Game entry "${id}" is damaged.` };
       }
+      const history = b.data.history && typeof b.data.history === 'object' ? b.data.history : {};
+      for (const [k, g] of Object.entries(history)) {
+        if (!isPast(k) || !g || typeof g !== 'object') return { ok: false, why: `Past play "${k}" is damaged.` };
+      }
       const n = Object.keys(games).length, done = Object.values(games).filter(g => g.status === 'done').length;
-      return { ok: true, games: n, done, saved: b.saved, data: { ...b.data, games } };
+      return { ok: true, games: n, done, past: Object.keys(history).length, saved: b.saved, data: { ...b.data, games, ...(b.data.history ? { history } : {}) } };
     },
 
     // Replaces everything saved on this device with the backup.
@@ -45,5 +76,9 @@ export function makeStore(ls = null) {
     },
   };
 }
+
+export const isPast = key => /^g\d{3}-\d+$/.test(key);
+export const baseId = key => key.slice(0, 4);
+export const playNo = (key, pastPlays = 0) => (isPast(key) ? +key.slice(5) : pastPlays + 1);
 
 export const store = makeStore();

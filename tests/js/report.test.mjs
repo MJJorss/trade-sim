@@ -142,8 +142,9 @@ test('trade-book CSV: real prices, day labels, quoting', () => {
   const lines = csv.trimEnd().split('\r\n');
   assert.equal(lines.length, 3);
   assert.equal(lines[1], '7,2019-03-01,2019-03-11,A,ACME,"Acme, ""Widgets"" Ltd",D+1,D+2,1000,100.00,110.00,50.00,55.00,10000.00,0.00,10000.00,' +
-                         `${b.s.trades[0].r.toFixed(2)},Sell at close,`);
-  assert.ok(lines[2].endsWith(`,Stop,${BREAK.size}`));
+                         `${b.s.trades[0].r.toFixed(2)},Sell at close,,1`);
+  assert.ok(tradebookCSV([{ id: 'g007', play: 3, lead: g.lead, state: b.s, rv }]).trimEnd().endsWith(',3'));
+  assert.ok(lines[2].endsWith(`,Stop,${BREAK.size},1`));
   assert.equal(csvCell('a\nb'), '"a\nb"');
 });
 
@@ -168,6 +169,34 @@ test('backup: export, check and restore; bad files are refused and change nothin
   assert.deepEqual(b.all(), a.all());
   assert.equal(b.settings().model, 'flat');
   assert.equal(makeStore(mem()).settings().model, 'itemised');
+});
+
+test('play again: a finished game goes to the history, starts fresh, and the journal keeps every play', () => {
+  const mem = () => { const m = new Map(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)) }; };
+  const { g, b, rv } = scripted();
+  const r = summarize(g, b.s, rv);
+  const s = makeStore(mem());
+  s.setGame('g002', { status: 'play', day: 5, book: b.s });
+  assert.equal(s.playAgain('g002'), false);                     // only a finished game
+  s.setGame('g002', { status: 'done', day: 119, book: b.s, result: r });
+  assert.equal(s.playAgain('g002', new Date('2026-12-06T10:00:00Z')), true);
+  assert.equal(s.game('g002'), null);
+  assert.equal(s.pastPlays('g002'), 1);
+  assert.equal(s.played('g002-1').play, 1);
+  assert.equal(s.played('g002-1').result.you, r.you);
+  // second play finished, then a third started: the journal holds plays 1 and 2, in order
+  s.setGame('g002', { status: 'done', day: 119, book: b.s, result: { ...r, you: r.you + 1 } });
+  s.playAgain('g002');
+  s.setGame('g002', { status: 'done', day: 119, book: b.s, result: { ...r, you: r.you + 2 } });
+  s.setGame('g001', { status: 'done', day: 119, book: b.s, result: r });
+  const j = journal(s.finished());
+  assert.deepEqual(j.rows.map(x => x.id), ['g001', 'g002-1', 'g002-2', 'g002']);
+  assert.equal(j.n, 4);
+  // the history survives a backup and restore
+  const t = makeStore(mem());
+  assert.equal(t.restore(s.backup()).past, 2);
+  assert.equal(t.pastPlays('g002'), 2);
+  assert.equal(t.restore('{"app":"trade-sim","v":1,"data":{"games":{},"history":{"g002":{}}}}').ok, false);
 });
 
 const DIR = process.env.TRADE_SIM_TESTDATA || '.cache/testdata';

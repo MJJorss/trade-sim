@@ -58,7 +58,7 @@ async function route() {
       location.hash = back;
     });
   }
-  const m = h.match(/^#(play|report)\/(g\d{3})$/);
+  const m = h.match(/^#(play|report)\/(g\d{3})$/) || h.match(/^#(report)\/(g\d{3}-\d+)$/);
   try {
     if (m && m[1] === 'play') {
       back = h;

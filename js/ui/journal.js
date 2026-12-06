@@ -2,7 +2,8 @@
 import { store } from '../store.js';
 import { BREAK } from '../rules.js';
 import { journal, tradebookCSV } from '../report.js';
-import { loadFinished } from './report.js';
+import { loadFinished, playLabel } from './report.js';
+import { baseId, playNo } from '../store.js';
 import { inr, pct, num, cls, esc } from '../fmt.js';
 
 export function download(name, text, type) {
@@ -17,13 +18,13 @@ export const today = () => new Date().toISOString().slice(0, 10);
 
 export async function showJournal(app, { vault, rules }) {
   // games finished before results were saved get them worked out once
-  const missing = Object.entries(store.all().games).filter(([, g]) => g.status === 'done' && g.book && !g.result).map(([id]) => id);
+  const missing = Object.entries(store.finished()).filter(([, g]) => g.book && !g.result).map(([id]) => id);
   if (missing.length) {
     app.innerHTML = `<main class="page narrow"><p class="mute">Working out ${missing.length} finished game${missing.length > 1 ? 's' : ''}…</p></main>`;
     for (const id of missing) await loadFinished(vault, rules, id);
   }
-  const j = journal(store.all().games);
-  const head = `<div class="pagehead"><h1>Journal</h1><span class="mute">${j.n} finished game${j.n === 1 ? '' : 's'}</span><span class="sp"></span>
+  const plays = store.finished(), j = journal(plays);
+  const head = `<div class="pagehead"><h1>Journal</h1><span class="mute">${j.n} finished play${j.n === 1 ? '' : 's'}</span><span class="sp"></span>
     <button class="btn" id="jCsv" ${j.all.n ? '' : 'disabled'}>Export trade book (CSV)</button>
     <a class="btn" href="#settings">Settings</a><a class="btn" href="#games">Games</a></div>`;
   if (!j.n) {
@@ -48,7 +49,7 @@ export async function showJournal(app, { vault, rules }) {
       : '<p class="ok-line">No rule breaks in any finished game.</p>'}
     <h2>Games</h2>
     <table class="grid-t"><thead><tr><th>Game</th><th>You</th><th>v3</th><th>Midcap</th><th>Your max drawdown</th><th>Trades</th><th>Clean</th><th>Rule-break</th><th>Breaks</th><th>Charges</th></tr></thead><tbody>
-    ${j.rows.map(r => `<tr class="link" data-id="${r.id}"><td><b>Game ${parseInt(r.id.slice(1), 10)}</b></td><td class="${cls(r.you)}">${pct(r.you)}</td>
+    ${j.rows.map(r => `<tr class="link" data-id="${r.id}"><td><b>${playLabel(r.id)}</b></td><td class="${cls(r.you)}">${pct(r.you)}</td>
       <td class="${cls(r.v3)}">${pct(r.v3)}</td><td class="${cls(r.idx)}">${pct(r.idx)}</td><td class="${cls(r.ddYou)}">${pct(r.ddYou)}</td>
       <td>${r.trades}</td><td>${r.clean}</td><td>${r.dirty}</td><td>${Object.values(r.breaks).reduce((a, b) => a + b, 0)}</td><td>${inr(r.charges)}</td></tr>`).join('')}
     </tbody></table>
@@ -60,8 +61,11 @@ export async function showJournal(app, { vault, rules }) {
     b.disabled = true;
     b.textContent = 'Preparing…';
     try {
-      const games = store.all().games, items = [];
-      for (const r of j.rows) items.push({ id: r.id, lead: r.lead, state: games[r.id].book, rv: await vault.reveal(r.id) });
+      const items = [];
+      for (const r of j.rows) {
+        const id = baseId(r.id);
+        items.push({ id, play: playNo(r.id, store.pastPlays(id)), lead: r.lead, state: plays[r.id].book, rv: await vault.reveal(id) });
+      }
       // the byte-order mark tells Excel the file is UTF-8
       download(`trade-sim-tradebook-${today()}.csv`, '﻿' + tradebookCSV(items, k => BREAK[k] || k), 'text/csv;charset=utf-8');
     } finally {

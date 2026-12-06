@@ -3,7 +3,7 @@
 import { createChart, createSeriesMarkers, CandlestickSeries, LineSeries, BaselineSeries, LineStyle, CrosshairMode }
   from '../../vendor/lightweight-charts-5.3.0.mjs';
 import { Game } from '../game.js';
-import { store } from '../store.js';
+import { store, isPast, baseId, playNo } from '../store.js';
 import { BREAK } from '../rules.js';
 import { curves, drawdowns, v3Trades, tradeStats, matchTrades, summarize } from '../report.js';
 import { px, inr, lakh, pct, num, cls, esc } from '../fmt.js';
@@ -25,27 +25,35 @@ const chartOpts = label => ({
   handleScroll: { vertTouchDrag: false },
 });
 
-// Works out (and saves) a finished game's result numbers. Used by the report and the journal.
-export async function loadFinished(vault, rules, id) {
-  const saved = store.game(id);
+// Works out (and saves) a finished play's result numbers. Used by the report and the journal.
+// key: a game id (its current play) or `id-n` (a past play).
+export async function loadFinished(vault, rules, key) {
+  const saved = store.played(key), id = baseId(key);
   if (!saved || saved.status !== 'done' || !saved.book) return null;
   const [raw, rv] = await Promise.all([vault.game(id), vault.reveal(id)]);
   const game = new Game(id, raw, rules);
   game.card = rules;
   const result = summarize(game, saved.book, rv);
-  store.setGame(id, { ...store.game(id), result });
-  return { game, rv, saved: { ...saved, result } };
+  store.setPlayed(key, { ...store.played(key), result });
+  return { game, rv, saved: { ...saved, result }, key };
 }
 
 export async function showReport(app, { vault, rules, id }) {
   app.innerHTML = `<main class="page narrow"><p class="mute">Opening the report card for game ${parseInt(id.slice(1), 10)}…</p></main>`;
   const got = await loadFinished(vault, rules, id);
-  if (!got) { location.hash = '#play/' + id; return { destroy() {} }; }
+  if (!got) { location.hash = isPast(id) ? '#journal' : '#play/' + id; return { destroy() {} }; }
   return new Report(app, got);
 }
 
+// "Game 2" or "Game 2 · play 1" once a game has been played more than once
+export function playLabel(key) {
+  const id = baseId(key), past = store.pastPlays(id), n = parseInt(id.slice(1), 10);
+  return past ? `Game ${n} · play ${playNo(key, past)}` : `Game ${n}`;
+}
+
 class Report {
-  constructor(app, { game, rv, saved }) {
+  constructor(app, { game, rv, saved, key }) {
+    this.key = key;
     this.g = game;
     this.rv = rv;
     this.s = saved.book;
@@ -73,10 +81,11 @@ class Report {
     app.innerHTML = `
     <main class="page report">
       <div class="pagehead">
-        <h1>Game ${n} · report card</h1>
+        <h1>${playLabel(this.key)} · report card</h1>
         <span class="mute">${fmtDate(rv.dates.start)} – ${fmtDate(rv.dates.end)} · ${g.play} trading days</span>
         <span class="sp"></span>
-        <a class="btn" href="#play/${g.id}">Look at the game</a><a class="btn" href="#journal">Journal</a><a class="btn" href="#games">Games</a>
+        ${isPast(this.key) ? '' : `<button class="btn primary" id="rcAgain" title="Start this game again from day 1; this play stays in your journal">Play again</button>
+        <a class="btn" href="#play/${g.id}">Look at the game</a>`}<a class="btn" href="#journal">Journal</a><a class="btn" href="#games">Games</a>
       </div>
       <p class="lead">${esc(verdict)} The Midcap index moved ${pct(r.idx)} over the same days.</p>
       <div class="rc-tiles">
@@ -115,6 +124,13 @@ class Report {
       ${note ? `<p class="mute small rc-note">${esc(note)}</p>` : ''}
     </main>`;
     this.$ = s => app.querySelector(s);
+    const again = this.$('#rcAgain');
+    if (again) again.onclick = () => {
+      const k = store.pastPlays(g.id) + 1;
+      if (!confirm(`Play game ${n} again from day 1?\n\nThis play is kept in your journal as play ${k}. You already know how this period went, so treat the new play as practice.`)) return;
+      store.playAgain(g.id);
+      location.hash = '#play/' + g.id;
+    };
     this.curveChart();
     app.querySelector('.report').onclick = e => {
       const b = e.target.closest('[data-t]');

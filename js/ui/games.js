@@ -5,12 +5,14 @@ import { pct } from '../fmt.js';
 export function showGames(app, ids, play) {
   const saved = store.all().games;
   const status = id => {
-    const g = saved[id];
-    if (!g) return ['new', 'New'];
-    if (g.status === 'done') return ['done', g.result ? `Finished: you ${pct(g.result.you, 1)}, v3 ${pct(g.result.v3, 1)}` : 'Finished'];
-    return ['live', `Day ${g.day + 1} of 120`];
+    const g = saved[id], past = store.pastPlays(id);
+    const again = past ? ` · play ${past + 1}` : '';
+    if (!g) return ['new', past ? `New play · played ${past}× before` : 'New'];
+    if (g.status === 'done') return ['done', (g.result ? `Finished: you ${pct(g.result.you, 1)}, v3 ${pct(g.result.v3, 1)}` : 'Finished') + again];
+    return ['live', `Day ${g.day + 1} of 120${again}`];
   };
-  const fresh = ids.filter(id => !saved[id]);
+  // a random new game is one never played; a game started again is not new to you
+  const fresh = ids.filter(id => !saved[id] && !store.pastPlays(id));
   const live = ids.filter(id => saved[id] && saved[id].status !== 'done');
   app.innerHTML = `
   <main class="page">

@@ -65,7 +65,8 @@ const HOW = [
   ['Report card and reveal',
    `When the game ends you see your NAV against v3's own book and the Midcap index, your trades next to v3's,
     and your rule breaks. Then the real dates and the real names of the stocks are revealed, with what they did
-    over the following weeks.`],
+    over the following weeks. <b>Play again</b> on the report card starts the same game from day 1; the finished
+    play stays in your Journal as play 1, 2 and so on, each with its own report card.`],
   ['Chart controls',
    `Zoom with the <b>+ / −</b> buttons, the mouse wheel or a pinch; drag to scroll back; <b>Fit</b> shows
     everything. <b>1D / 1W</b> switches to weekly candles (10- and 40-week averages). Press and hold for the
